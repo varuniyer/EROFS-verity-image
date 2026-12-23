@@ -16,7 +16,7 @@ import (
 // runtimeDirectory holds what the initramfs hands to the real root, the files of the UKI's PCR policy among
 // them, which systemd-stub places in /.extra of the initramfs under these names.
 const (
-	runtimeDirectory = "/run/image-update"
+	runtimeDirectory = "/run/erofs-verity-image"
 	pcrSignatureFile = "tpm2-pcr-signature.json"
 	pcrPublicKeyFile = "tpm2-pcr-public-key.pem"
 )
@@ -25,7 +25,7 @@ const (
 // reboots the machine, which spends one of the boot entry's tries.
 func initialize() {
 	err := switchRoot()
-	log.Printf("image-update init: %v", err)
+	log.Printf("erofs-verity-image init: %v", err)
 	time.Sleep(10 * time.Second)
 	reboot()
 	select {}

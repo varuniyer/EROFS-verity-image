@@ -15,17 +15,17 @@ openssl ecparam -name prime256v1 -genkey -noout -out keys/image.key
 openssl pkey -in keys/image.key -pubout -out keys/image.pub
 secureboot_sign() { sbsign --key keys/secureboot.key --cert keys/secureboot.crt --output "$2" "$1" 2>/dev/null; }
 
-# The tree is this container's own, with the guest's init and image-update.
+# The tree is this container's own, with the guest's init and erofs-verity-image.
 tar -C / -cf - --exclude=usr/share/edk2 --exclude=usr/share/qemu --exclude='usr/bin/qemu-*' --exclude=usr/share/locale \
     --exclude=usr/share/doc --exclude=usr/share/man --exclude=usr/lib64/python3.* usr etc bin sbin lib lib64 | tar -C "$tree" -xf -
 mkdir "$tree"/{dev,proc,sys,run,tmp,var,boot,root}
-install -m 0755 bin/image-update "$tree"/usr/bin/image-update
+install -m 0755 bin/erofs-verity-image "$tree"/usr/bin/erofs-verity-image
 install -m 0755 bin/guest-init.sh "$tree"/usr/bin/guest-init
-mkdir "$tree"/etc/image-update
-cp keys/image.pub "$tree"/etc/image-update/image.pub
-echo '{"bucket":"releases","endpoint":"http://10.0.2.2:8000/objects","metadata":"http://10.0.2.2:8000"}' > "$tree"/etc/image-update/config.json
+mkdir "$tree"/etc/erofs-verity-image
+cp keys/image.pub "$tree"/etc/erofs-verity-image/image.pub
+echo '{"bucket":"releases","endpoint":"http://10.0.2.2:8000/objects","metadata":"http://10.0.2.2:8000"}' > "$tree"/etc/erofs-verity-image/config.json
 echo 'console=ttyAMA0 lockdown=confidentiality oops=panic panic=10 init=/usr/bin/guest-init' > cmdline
-image-update initramfs -modules "$modules" -init bin/image-update -output initramfs
+erofs-verity-image initramfs -modules "$modules" -init bin/erofs-verity-image -output initramfs
 
 # build_release makes release $1 as the build would. A second argument of "broken" makes its boot fail, "hung"
 # makes its boot stop, and "unsigned" leaves its UKI unsigned.
@@ -35,16 +35,16 @@ build_release() {
     rm -f "$tree"/usr/lib/*-release.marker
     case ${2-} in broken | hung) touch "$tree/usr/lib/$2-release.marker" ;; esac
     echo "$release" > "$tree"/usr/lib/release
-    image-update make-image -root "$tree" -output "$directory/image" -verity "$directory/verity.json"
+    erofs-verity-image make-image -root "$tree" -output "$directory/image" -verity "$directory/verity.json"
     local inputs=(-kernel "$modules/vmlinuz" -initramfs initramfs -cmdline cmdline -verity "$directory/verity.json"
         -pcr-public-key keys/pcr.pub -os-release "$tree"/etc/os-release -release "$release")
-    image-update uki-policy "${inputs[@]}" -pcr11-policy "$directory/policy.json" -approved-policy "$directory/approved"
+    erofs-verity-image uki-policy "${inputs[@]}" -pcr11-policy "$directory/policy.json" -approved-policy "$directory/approved"
     openssl dgst -sha256 -sign keys/pcr.key "$directory/approved" | base64 -w0 > "$directory/pcr.signature"
-    image-update uki "${inputs[@]}" -pcr11-policy "$directory/policy.json" -signature "$directory/pcr.signature" -output "$directory/uki.unsigned"
+    erofs-verity-image uki "${inputs[@]}" -pcr11-policy "$directory/policy.json" -signature "$directory/pcr.signature" -output "$directory/uki.unsigned"
     if [ "${2-}" = unsigned ]; then cp "$directory/uki.unsigned" "$directory/uki"; else secureboot_sign "$directory/uki.unsigned" "$directory/uki"; fi
-    image-update manifest -release "$release" -image "$directory/image" -uki "$directory/uki" -output "$directory/manifest"
+    erofs-verity-image manifest -release "$release" -image "$directory/image" -uki "$directory/uki" -output "$directory/manifest"
     openssl dgst -sha256 -sign keys/image.key "$directory/manifest" | base64 -w0 > "$directory/manifest.signature"
-    image-update latest -manifest "$directory/manifest" -signature "$directory/manifest.signature" -public-key keys/image.pub -output "$directory/latest"
+    erofs-verity-image latest -manifest "$directory/manifest" -signature "$directory/manifest.signature" -public-key keys/image.pub -output "$directory/latest"
 }
 publish() {
     mkdir -p "bucket/objects/releases/$1"
@@ -54,7 +54,7 @@ publish() {
 
 build_release 1
 publish 1
-image-update disk -image releases/1/image -uki releases/1/uki -esp-mebibytes 256 -slot-mebibytes 2048 -output disk.raw
+erofs-verity-image disk -image releases/1/image -uki releases/1/uki -esp-mebibytes 256 -slot-mebibytes 2048 -output disk.raw
 # The VM's volume is larger than the image, and the first boot adds /var in the rest.
 truncate -s 6G disk.raw
 
@@ -72,12 +72,12 @@ boot() {
     swtpm socket --tpm2 --tpmstate dir=tpm --ctrl type=unixio,path=tpm.socket --terminate --daemon
     timeout "${1:-600}" qemu-system-aarch64 -machine virt -cpu cortex-a76 -accel tcg,thread=multi -smp 4 -m 2048 -nographic -no-reboot -monitor none \
         -bios /usr/share/edk2/aarch64/QEMU_EFI.qemuvars.fd -device uefi-vars-sysbus,jsonfile=vars.json \
-        -drive if=none,id=disk,format=raw,file=disk.raw -device nvme,drive=disk,serial=image-update \
+        -drive if=none,id=disk,format=raw,file=disk.raw -device nvme,drive=disk,serial=erofs-verity-image \
         -netdev user,id=network -device virtio-net-pci,netdev=network,romfile= \
         -chardev socket,id=tpm,path=tpm.socket -tpmdev emulator,id=tpm0,chardev=tpm -device tpm-tis-device,tpmdev=tpm0 \
         < /dev/null > "$log" 2>&1 || echo "boot $boots: qemu exited $?"
     echo "--- boot $boots"
-    grep -aE 'guest:|image-update|Kernel panic|Secure Boot|release [0-9]' "$log" | grep -av 'Kernel command line' | sed 's/\r//' || true
+    grep -aE 'guest:|erofs-verity-image|Kernel panic|Secure Boot|release [0-9]' "$log" | grep -av 'Kernel command line' | sed 's/\r//' || true
 }
 expect() { grep -aqF -- "$1" "$log" || { echo "FAIL: boot $boots lacks: $1"; tail -60 "$log"; exit 1; }; echo "PASS: $1"; }
 refute() { ! grep -aqF -- "$1" "$log" || { echo "FAIL: boot $boots holds: $1"; exit 1; }; }
@@ -114,8 +114,8 @@ boot
 expect 'guest: BootCurrent a001'
 expect 'guest: BootNext unset'
 expect 'guest: BootOrder a000'
-expect 'guest: iu.release=2'
-expect 'guest: history: iu.release=1 iu.release=1'
+expect 'guest: erofs-verity-image.release=2'
+expect 'guest: history: erofs-verity-image.release=1 erofs-verity-image.release=1'
 expect 'guest: counter 0000000000000002'
 
 echo "=== Release 1's ESP and slots written back over release 2 cannot unlock /var."
@@ -128,7 +128,7 @@ done
 boot
 expect 'guest: BootCurrent a000'
 expect 'guest: BootOrder a001 a000'
-expect 'guest: iu.release=1'
+expect 'guest: erofs-verity-image.release=1'
 expect 'guest: VAR LOCKED'
 refute 'guest: VAR UNLOCKED'
 cp --sparse=always disk.release-2 disk.raw
@@ -143,7 +143,7 @@ for _ in 1 2 3; do
     boot
     expect 'broken release, rebooting'
     boot
-    expect 'guest: iu.release=2'
+    expect 'guest: erofs-verity-image.release=2'
     expect 'guest: VAR UNLOCKED'
 done
 expect 'release 3 failed every boot'
@@ -155,7 +155,7 @@ publish 4
 boot
 expect 'installed release 4'
 boot
-expect 'guest: iu.release=4'
+expect 'guest: erofs-verity-image.release=4'
 expect 'guest: VAR UNLOCKED'
 expect 'guest: counter 0000000000000004'
 
@@ -178,7 +178,7 @@ expect 'installed release 6'
 boot 150
 expect 'guest: hung release'
 boot
-expect 'guest: iu.release=4'
+expect 'guest: erofs-verity-image.release=4'
 expect 'guest: BootNext unset'
 expect 'guest: VAR UNLOCKED'
 
@@ -186,7 +186,7 @@ echo "=== A firmware that ignores BootNext keeps release 4, which passes over re
 for _ in 1 2; do
     delete_variables BootNext
     boot
-    expect 'guest: iu.release=4'
+    expect 'guest: erofs-verity-image.release=4'
 done
 expect 'release 6 failed every boot'
 
@@ -198,7 +198,7 @@ expect 'installed release 7'
 boot
 expect 'guest: BootCurrent a000'
 expect 'guest: BootNext unset'
-expect 'guest: iu.release=4'
+expect 'guest: erofs-verity-image.release=4'
 expect 'guest: VAR UNLOCKED'
 
 echo "=== A VM whose boot variables are lost starts the default boot file, the last release that passed."
@@ -207,7 +207,7 @@ delete_variables BootOrder BootNext BootA000 BootA001
 boot
 # The firmware starts an entry that it made for the disk, outside the slots' entries.
 refute 'guest: BootCurrent a00'
-expect 'guest: iu.release=4'
+expect 'guest: erofs-verity-image.release=4'
 expect 'guest: VAR UNLOCKED'
 expect 'release 4 passed its boot check'
 boot

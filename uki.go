@@ -51,7 +51,7 @@ func (u ukiInputs) build(outputFile string, further ...string) error {
 		return err
 	}
 	line := strings.Join(strings.Fields(string(own)), " ") + " " + kernelArguments{release: u.release, verity: values}.String()
-	// The parser refuses a second iu.release or iu.verity among the deployment's own words.
+	// The parser refuses a second erofs-verity-image.release or erofs-verity-image.verity among the deployment's own words.
 	if _, err := parseKernelArguments(line); err != nil {
 		return err
 	}

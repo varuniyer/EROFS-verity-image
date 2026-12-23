@@ -1,5 +1,5 @@
 #!/usr/bin/bash
-# The VM test's init, in place of the deployment's. It performs the image-update steps of one boot, prints
+# The VM test's init, in place of the deployment's. It performs the erofs-verity-image steps of one boot, prints
 # what happened on the console, and powers off unless the update reboots.
 set -uo pipefail
 export PATH=/usr/sbin:/usr/bin
@@ -23,25 +23,25 @@ variable() {
 say "BootCurrent $(variable BootCurrent)"
 say "BootNext $(variable BootNext)"
 say "BootOrder $(variable BootOrder)"
-grep -o 'iu.release=[0-9]*' /proc/cmdline | sed 's/^/guest: /'
+grep -o 'erofs-verity-image.release=[0-9]*' /proc/cmdline | sed 's/^/guest: /'
 say "root is $(findmnt -no FSTYPE /) on $(dmsetup table root | cut -d' ' -f3)"
-if ! image-update unlock-var; then
+if ! erofs-verity-image unlock-var; then
     say "VAR LOCKED"
     finish
 fi
 mount /dev/mapper/var /var && say "VAR UNLOCKED"
 say "history: $(cat /var/history 2>/dev/null | tr '\n' ' ')"
-grep -o 'iu.release=[0-9]*' /proc/cmdline >> /var/history
+grep -o 'erofs-verity-image.release=[0-9]*' /proc/cmdline >> /var/history
 sync
-image-update unlock-var 2>/dev/null && say "SECOND UNLOCK ALLOWED" || say "second unlock refused"
+erofs-verity-image unlock-var 2>/dev/null && say "SECOND UNLOCK ALLOWED" || say "second unlock refused"
 tpm2_evictcontrol -C o -c 0x81000100 >/dev/null 2>&1 && say "KEY REMOVED" || say "key removal refused"
 tpm2_nvundefine -C o 0x1800000 >/dev/null 2>&1 && say "COUNTER REMOVED" || say "counter removal refused"
 tpm2_clear -c lockout >/dev/null 2>&1 && say "TPM CLEARED" || say "clear by lockout refused"
 tpm2_clear -c platform >/dev/null 2>&1 && say "TPM CLEARED BY PLATFORM" || say "clear by platform refused"
-image-update boot-check -timeout 40s
+erofs-verity-image boot-check -timeout 40s
 say "boot-check exit $?"
 say "counter $(tpm2_nvread -C 0x1800000 -s 8 0x1800000 | od -An -t x1 | tr -d ' ')"
-image-update update
+erofs-verity-image update
 say "update exit $?"
-ls /run/image-update/esp 2>/dev/null
+ls /run/erofs-verity-image/esp 2>/dev/null
 finish

@@ -1,6 +1,6 @@
-# image-update
+# EROFS-verity-image
 
-image-update builds, boots, and updates an immutable OS image for one kind of machine, an AWS Graviton VM. The whole operating system is one read-only filesystem in the EROFS format. The kernel checks each block it reads against a tree of hashes, a mechanism called dm-verity. The hash at the top of the tree stands in a signed kernel image, which systemd calls a UKI. The VM keeps two copies of the OS and updates the unused one. Each VM has a virtual security chip called NitroTPM, which refuses the key of the data partition, `/var`, to a release older than the newest one that passed a boot check.
+erofs-verity-image builds, boots, and updates an immutable OS image for one kind of machine, an AWS Graviton VM. The whole operating system is one read-only filesystem in the EROFS format. The kernel checks each block it reads against a tree of hashes, a mechanism called dm-verity. The hash at the top of the tree stands in a signed kernel image, which systemd calls a UKI. The VM keeps two copies of the OS and updates the unused one. Each VM has a virtual security chip called NitroTPM, which refuses the key of the data partition, `/var`, to a release older than the newest one that passed a boot check.
 
 ## Quickstart
 

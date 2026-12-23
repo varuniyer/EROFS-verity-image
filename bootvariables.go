@@ -122,7 +122,7 @@ type slotEntry struct {
 	release, triesLeft uint64
 }
 
-const descriptionFormat = "image-update release %d, tries left %d"
+const descriptionFormat = "erofs-verity-image release %d, tries left %d"
 
 // description is the entry's name in the firmware's menu, and where parseSlotEntry reads the entry back from.
 func (e slotEntry) description() string {

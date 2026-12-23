@@ -10,7 +10,7 @@ outside=$(go list -deps -f '{{with .Module}}{{if not .Main}}{{$.ImportPath}}{{en
 [ -z "$outside" ] || { echo "These packages come from outside the standard library: $outside"; exit 1; }
 go test ./...
 go run golang.org/x/vuln/cmd/govulncheck@latest ./...
-work=$(mktemp -d "${TMPDIR:-/var/tmp}/image-update.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/var/tmp}/erofs-verity-image.XXXXXX")
 # The test's container writes files as its own user IDs, which podman's user namespace owns.
 trap 'podman unshare rm -rf "$work"' EXIT
 test/vm.sh "$work"

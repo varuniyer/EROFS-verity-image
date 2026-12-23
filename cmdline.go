@@ -17,7 +17,7 @@ type kernelArguments struct {
 }
 
 func (a kernelArguments) String() string {
-	return fmt.Sprintf("iu.release=%d iu.verity=%d:%s:%s", a.release, a.verity.DataBlocks, a.verity.Salt, a.verity.RootHash)
+	return fmt.Sprintf("erofs-verity-image.release=%d erofs-verity-image.verity=%d:%s:%s", a.release, a.verity.DataBlocks, a.verity.Salt, a.verity.RootHash)
 }
 
 func parseKernelArguments(line string) (kernelArguments, error) {
@@ -27,9 +27,9 @@ func parseKernelArguments(line string) (kernelArguments, error) {
 		name, value, _ := strings.Cut(word, "=")
 		var err error
 		switch name {
-		case "iu.release":
+		case "erofs-verity-image.release":
 			parsed.release, err = strconv.ParseUint(value, 10, 64)
-		case "iu.verity":
+		case "erofs-verity-image.verity":
 			parsed.verity, err = parseVerity(value)
 		case "init":
 			parsed.init = &value
@@ -41,8 +41,8 @@ func parseKernelArguments(line string) (kernelArguments, error) {
 		}
 		seen[name]++
 	}
-	if seen["iu.release"] != 1 || seen["iu.verity"] != 1 || parsed.release == 0 {
-		return parsed, errors.New("the command line needs one iu.release above 0 and one iu.verity")
+	if seen["erofs-verity-image.release"] != 1 || seen["erofs-verity-image.verity"] != 1 || parsed.release == 0 {
+		return parsed, errors.New("the command line needs one erofs-verity-image.release above 0 and one erofs-verity-image.verity")
 	}
 	return parsed, nil
 }

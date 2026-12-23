@@ -28,7 +28,7 @@ func TestLoadOption(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := binary.LittleEndian.AppendUint16([]byte{1, 0, 0, 0}, uint16(len(devicePath)))
-	want = append(append(want, ucs2("image-update release 7, tries left 2")...), devicePath...)
+	want = append(append(want, ucs2("erofs-verity-image release 7, tries left 2")...), devicePath...)
 	if !bytes.Equal(option, want) {
 		t.Errorf("load option\n%x\nwant\n%x", option, want)
 	}

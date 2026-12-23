@@ -94,7 +94,7 @@ func moduleFiles(directory string, names []string) ([]string, error) {
 func makeInitramfs(arguments []string) error {
 	flags := flag.NewFlagSet("initramfs", flag.ContinueOnError)
 	modules := flags.String("modules", "", "The value is the kernel's module directory, lib/modules/<version>.")
-	initBinary := flags.String("init", "", "The value is a static image-update binary for the VM's architecture.")
+	initBinary := flags.String("init", "", "The value is a static erofs-verity-image binary for the VM's architecture.")
 	var extraModules *string
 	optionalFlag(flags, &extraModules, "extra-modules", "The value lists further modules, separated by commas.")
 	outputFile := flags.String("output", "", "The value is the initramfs to write.")

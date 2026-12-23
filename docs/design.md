@@ -2,29 +2,29 @@
 
 ## Disk
 
-The disk has a GPT with four partitions: the ESP, `root-a`, `root-b`, and `var`. A slot holds an EROFS filesystem and, after it, its dm-verity hash tree without a superblock. The build writes the first three partitions, and the first boot adds `var` in the space that the VM's volume has beyond them. The ESP holds each slot's UKI as `EFI/image-update/root-a.efi` or `root-b.efi`, and the firmware's default boot file, `EFI/BOOT/BOOTAA64.EFI`. The updater writes only slots, files on the ESP, and UEFI variables, and leaves the partition table as it is.
+The disk has a GPT with four partitions: the ESP, `root-a`, `root-b`, and `var`. A slot holds an EROFS filesystem and, after it, its dm-verity hash tree without a superblock. The build writes the first three partitions, and the first boot adds `var` in the space that the VM's volume has beyond them. The ESP holds each slot's UKI as `EFI/erofs-verity-image/root-a.efi` or `root-b.efi`, and the firmware's default boot file, `EFI/BOOT/BOOTAA64.EFI`. The updater writes only slots, files on the ESP, and UEFI variables, and leaves the partition table as it is.
 
 ## Boot Entries
 
-Each slot has one UEFI boot entry, `BootA000` for `root-a` and `BootA001` for `root-b`, which starts the slot's UKI. The entry's description records the release in the slot and the tries that the release has left. `BootOrder` lists the entries that the firmware tries at every boot. `BootNext` names one entry for the next boot alone, and the firmware deletes it before it starts that entry. `image-update` writes these variables through efivarfs.
+Each slot has one UEFI boot entry, `BootA000` for `root-a` and `BootA001` for `root-b`, which starts the slot's UKI. The entry's description records the release in the slot and the tries that the release has left. `BootOrder` lists the entries that the firmware tries at every boot. `BootNext` names one entry for the next boot alone, and the firmware deletes it before it starts that entry. `erofs-verity-image` writes these variables through efivarfs.
 
 ## Command Line
 
-The UKI's command line carries `iu.release=N` and `iu.verity=BLOCKS:SALT:ROOT-HASH` after the deployment's own arguments. Secure Boot covers the command line, so every value that opens the root comes from the signed UKI. One signed UKI boots from either slot, so the init finds the slot by probing both.
+The UKI's command line carries `erofs-verity-image.release=N` and `erofs-verity-image.verity=BLOCKS:SALT:ROOT-HASH` after the deployment's own arguments. Secure Boot covers the command line, so every value that opens the root comes from the signed UKI. One signed UKI boots from either slot, so the init finds the slot by probing both.
 
 ## Boot
 
 1. The firmware starts a UKI under Secure Boot: the one that `BootNext` names, or else the first in `BootOrder` that it can load. A new VM has neither variable, so its firmware starts the default boot file.
-2. The UKI's initramfs holds the `image-update` binary as `/init` and the modules `nvme`, `dm-verity`, `erofs`, and `overlay` with their dependencies.
+2. The UKI's initramfs holds the `erofs-verity-image` binary as `/init` and the modules `nvme`, `dm-verity`, `erofs`, and `overlay` with their dependencies.
 3. The init maps each slot partition in turn under the command line's root hash, and keeps the one whose first block verifies. It maps that slot with `panic_on_corruption`.
-4. It mounts the root read-only, puts a tmpfs overlay over `/etc`, copies the UKI's PCR signature and public key to `/run/image-update`, mounts the API filesystems, and executes the program that `init=` names.
+4. It mounts the root read-only, puts a tmpfs overlay over `/etc`, copies the UKI's PCR signature and public key to `/run/erofs-verity-image`, mounts the API filesystems, and executes the program that `init=` names.
 5. A failure in the init reboots the machine.
 
 The init calls the kernel's device-mapper interface itself, so the initramfs holds the one program. It creates the device after it loads the modules, because Fedora's kernel builds the NVMe driver and `dm-verity` as modules, and its `dm-mod.create=` parameter creates devices before the initramfs runs.
 
 ## Update
 
-`image-update update` reads the one object `latest`, which holds a signature and a manifest, at most 1 MiB. It verifies the ECDSA signature under `/etc/image-update/image.pub` before it parses the manifest. It then writes a release only if the release is newer than the running one and has not failed every boot:
+`erofs-verity-image update` reads the one object `latest`, which holds a signature and a manifest, at most 1 MiB. It verifies the ECDSA signature under `/etc/erofs-verity-image/image.pub` before it parses the manifest. It then writes a release only if the release is newer than the running one and has not failed every boot:
 
 1. It removes the other slot's entry from `BootOrder` and `BootNext`, and deletes the entry and its UKI.
 2. It downloads the image in 4 MiB ranges into the other slot, and writes each range only after its SHA-256 matches the manifest.
@@ -39,7 +39,7 @@ The releases lie in an S3 bucket. The VM reads them with one signed GET for each
 
 ## Boot Check and Fallback
 
-A release is on trial until its slot's entry is first in `BootOrder`. `image-update boot-check` runs once the deployment's services are up. A release on trial passes when it can read and verify `latest`, which shows that it can still receive a fix. The check then copies the release's UKI to the default boot file, puts its entry first in `BootOrder` with an older release's entry after it, and raises the release counter.
+A release is on trial until its slot's entry is first in `BootOrder`. `erofs-verity-image boot-check` runs once the deployment's services are up. A release on trial passes when it can read and verify `latest`, which shows that it can still receive a fix. The check then copies the release's UKI to the default boot file, puts its entry first in `BootOrder` with an older release's entry after it, and raises the release counter.
 
 A release on trial that fails to read `latest` reboots, which spends one of its three tries.
 

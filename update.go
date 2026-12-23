@@ -17,7 +17,7 @@ import (
 
 const (
 	// imageDirectory holds each slot's UKI on the ESP, in a file named after the slot.
-	imageDirectory = "EFI/image-update"
+	imageDirectory = "EFI/erofs-verity-image"
 	// defaultBootFile is the file that the firmware starts when no boot entry starts one.
 	defaultBootFile = "EFI/BOOT/BOOTAA64.EFI"
 )

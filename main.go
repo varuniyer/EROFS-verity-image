@@ -1,4 +1,4 @@
-// image-update maintains the verity-protected OS image of one kind of machine.
+// erofs-verity-image maintains the verity-protected OS image of one kind of machine.
 package main
 
 import (
@@ -40,13 +40,13 @@ func main() {
 	for _, command := range commands {
 		if len(os.Args) > 1 && os.Args[1] == command.name {
 			if err := command.handler(os.Args[2:]); err != nil {
-				log.Fatalf("image-update %s: %v", command.name, err)
+				log.Fatalf("erofs-verity-image %s: %v", command.name, err)
 			}
 			return
 		}
 		names = append(names, command.name)
 	}
-	log.Fatalf("image-update takes one of the commands %s, followed by its flags", strings.Join(names, "|"))
+	log.Fatalf("erofs-verity-image takes one of the commands %s, followed by its flags", strings.Join(names, "|"))
 }
 
 // optionalFlag defines a string flag whose value stays nil unless the arguments set it.
