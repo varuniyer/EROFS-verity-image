@@ -1,0 +1,4 @@
+# The tools of the VM test. Its own /usr is also the tree the test's images are made from, with Fedora's
+# kernel and the programs that image-update runs on the VM.
+FROM registry.fedoraproject.org/fedora:45
+RUN dnf install -y --setopt=install_weak_deps=False erofs-utils veritysetup cryptsetup device-mapper tpm2-tools systemd-ukify systemd-boot-unsigned dosfstools mtools util-linux e2fsprogs curl kmod iproute xz openssl sbsigntools python3-virt-firmware qemu-system-aarch64-core edk2-aarch64 qemu-device-uefi-vars swtpm kernel-core kernel-modules-core
