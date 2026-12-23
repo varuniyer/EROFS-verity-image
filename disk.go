@@ -16,23 +16,17 @@ const mebibyte = 1 << 20
 func writeDisk(arguments []string) (failure error) {
 	flags := flag.NewFlagSet("disk", flag.ContinueOnError)
 	image := flags.String("image", "", "The value is the image from make-image.")
-	var uki, kernel *string
-	optionalFlag(flags, &uki, "uki", "The value is the image's Secure Boot signed UKI.")
-	optionalFlag(flags, &kernel, "kernel", "The value is the image's Secure Boot signed kernel, in place of a UKI.")
+	kernel := flags.String("kernel", "", "The value is the image's Secure Boot signed kernel.")
+	signedPolicyFile := flags.String("signed-pcr-policy", "", "The value is the kernel's file from signed-pcr-policy.")
 	espMebibytes := flags.Int64("esp-mebibytes", 1024, "The value is the ESP's size.")
 	slotMebibytes := flags.Int64("slot-mebibytes", 4096, "The value is each root slot's size.")
 	outputFile := flags.String("output", "", "The value is the disk file or volume to write.")
-	var signedPolicyFile *string
-	optionalFlag(flags, &signedPolicyFile, "signed-pcr-policy", "The value is the file from signed-pcr-policy.")
-	if err := parseFlags(flags, arguments, "signed-pcr-policy", "uki", "kernel"); err != nil {
+	if err := parseFlags(flags, arguments); err != nil {
 		return err
 	}
-	if err := requireOneBootFile(uki != nil, kernel != nil); err != nil {
+	policy, err := readPCRPolicy(*signedPolicyFile)
+	if err != nil {
 		return err
-	}
-	bootSource := uki
-	if kernel != nil {
-		bootSource = kernel
 	}
 	status, err := os.Stat(*image)
 	if err != nil {
@@ -77,19 +71,12 @@ func writeDisk(arguments []string) (failure error) {
 	if _, err := run(nil, "mkfs.fat", "-C", "-F", "32", "-n", "ESP", esp, fmt.Sprint(*espMebibytes*1024)); err != nil {
 		return err
 	}
-	steps := [][]string{
+	for _, step := range [][]string{
 		{"mmd", "-i", esp, "::/EFI", "::/EFI/BOOT", "::/" + imageDirectory},
-		{"mcopy", "-i", esp, *bootSource, "::/" + defaultBootFile},
-		{"mcopy", "-i", esp, *bootSource, "::/" + bootFile(slotNames[0])},
-	}
-	if signedPolicyFile != nil {
-		policy, err := readPCRPolicy(*signedPolicyFile)
-		if err != nil {
-			return err
-		}
-		steps = append(steps, []string{"mcopy", "-i", esp, *signedPolicyFile, "::/" + signedPCRPolicyPath(policy.Release)})
-	}
-	for _, step := range steps {
+		{"mcopy", "-i", esp, *kernel, "::/" + defaultBootFile},
+		{"mcopy", "-i", esp, *kernel, "::/" + kernelFile(slotNames[0])},
+		{"mcopy", "-i", esp, *signedPolicyFile, "::/" + signedPCRPolicyPath(policy.Release)},
+	} {
 		if _, err := run(nil, step[0], step[1:]...); err != nil {
 			return err
 		}

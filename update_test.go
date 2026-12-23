@@ -98,7 +98,7 @@ func newInstallation(t *testing.T, passed bool, other *slotEntry) installation {
 	vm := installation{running: 5, runningSlot: "root-b", unusedSlot: "root-a", unusedSlotDevice: slot, esp: directory,
 		espLocation: espLocation{partitionNumber: 1, start: 2048, size: 4096, guid: "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"},
 		variables:   efiVariables(filepath.Join(directory, "variables"))}
-	files := map[string]string{bootFile("root-b"): "kernel 5", defaultBootFile: "kernel 4", signedPCRPolicyPath(5): "policy 5"}
+	files := map[string]string{kernelFile("root-b"): "kernel 5", defaultBootFile: "kernel 4", signedPCRPolicyPath(5): "policy 5"}
 	order := []uint16{3}
 	if err := vm.writeEntry("root-b", slotEntry{release: 5}); err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func newInstallation(t *testing.T, passed bool, other *slotEntry) installation {
 		if err := vm.writeEntry("root-a", *other); err != nil {
 			t.Fatal(err)
 		}
-		files[bootFile("root-a")] = "other kernel"
+		files[kernelFile("root-a")] = "other kernel"
 		files[signedPCRPolicyPath(other.release)] = "other policy"
 	}
 	if passed {
@@ -163,20 +163,20 @@ func TestInstall(t *testing.T) {
 	image := bytes.Repeat([]byte("image"), chunkSize/4)
 	kernel := []byte("kernel")
 	trialNext := []byte{0x00, 0xA0}
+	// A case's policies are the releases whose signed PCR policy the ESP holds afterward.
 	for _, test := range []struct {
-		name    string
-		running bool // whether the running release is still on trial
-		other   *slotEntry
-		release uint64
-		alter   func(memory)
-		reboot  bool
-		failure string
-		order   []uint16
-		next    []byte
-		after   *slotEntry
-		kernel  string
-		written int
-		// policies lists the releases whose signed PCR policy the ESP holds afterward.
+		name     string
+		running  bool // whether the running release is still on trial
+		other    *slotEntry
+		release  uint64
+		alter    func(memory)
+		reboot   bool
+		failure  string
+		order    []uint16
+		next     []byte
+		after    *slotEntry
+		kernel   string
+		written  int
 		policies []uint64
 	}{
 		{name: "newer", other: &slotEntry{release: 4}, release: 6, reboot: true, order: []uint16{0xA001, 3}, next: trialNext, after: &slotEntry{6, 2}, kernel: "kernel", written: len(image), policies: []uint64{5, 6}},
@@ -195,7 +195,7 @@ func TestInstall(t *testing.T) {
 		{name: "changed second chunk", policies: []uint64{5}, other: &slotEntry{release: 4}, release: 6, alter: func(m memory) {
 			m[objectName(6, "image")] = append(bytes.Clone(image[:len(image)-1]), 'X')
 		}, failure: "a chunk 1 whose hash differs", order: []uint16{0xA001, 3}, written: chunkSize},
-		{name: "changed kernel", policies: []uint64{5}, release: 6, alter: func(m memory) {
+		{name: "changed kernel", policies: []uint64{5, 6}, release: 6, alter: func(m memory) {
 			m[objectName(6, "kernel")] = []byte("KERNEL")
 		}, failure: "a chunk 0 whose hash differs", order: []uint16{0xA001, 3}, written: len(image)},
 	} {
@@ -220,7 +220,7 @@ func TestInstall(t *testing.T) {
 			if (after == nil) != (test.after == nil) || after != nil && *after != *test.after {
 				t.Errorf("root-a's entry %+v, want %+v", after, test.after)
 			}
-			if got := fileContent(t, vm, bootFile("root-a")); got != test.kernel {
+			if got := fileContent(t, vm, kernelFile("root-a")); got != test.kernel {
 				t.Errorf("root-a's kernel %q, want %q", got, test.kernel)
 			}
 			for number := uint64(4); number <= 7; number++ {

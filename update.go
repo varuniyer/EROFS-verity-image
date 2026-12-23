@@ -16,14 +16,14 @@ import (
 )
 
 const (
-	// imageDirectory holds on the ESP each slot's boot file, in a file named after the slot, and each release's signed
+	// imageDirectory holds on the ESP each slot's kernel, in a file named after the slot, and each release's signed
 	// PCR policy, in a file named after the release.
 	imageDirectory = "EFI/erofs-verity-image"
 	// defaultBootFile is the file that the firmware starts when no boot entry starts one.
 	defaultBootFile = "EFI/BOOT/BOOTAA64.EFI"
 )
 
-func bootFile(slot string) string { return imageDirectory + "/" + slot + ".efi" }
+func kernelFile(slot string) string { return imageDirectory + "/" + slot + ".efi" }
 
 const signedPCRPolicySuffix = ".signed-pcr-policy.json"
 
@@ -97,7 +97,7 @@ func (i installation) entry(slot string) (slotEntry, bool, error) {
 }
 
 func (i installation) writeEntry(slot string, entry slotEntry) error {
-	option, err := entry.loadOption(i.espLocation, bootFile(slot))
+	option, err := entry.loadOption(i.espLocation, kernelFile(slot))
 	if err != nil {
 		return err
 	}
@@ -127,14 +127,14 @@ func (i installation) tryNext(entry slotEntry) error {
 }
 
 // markPassed makes the running release the one that the firmware starts, with an older release in the other slot
-// after it. The default boot file also takes the running boot file, for a firmware that lacks the variables.
+// after it. The default boot file also takes the running kernel, for a firmware that lacks the variables.
 func (i installation) markPassed() error {
-	content, err := os.ReadFile(filepath.Join(i.esp, bootFile(i.runningSlot)))
+	kernel, err := os.ReadFile(filepath.Join(i.esp, kernelFile(i.runningSlot)))
 	if err != nil {
 		return err
 	}
 	partial := partialFile(i.esp)
-	if err := os.WriteFile(partial, content, 0o600); err != nil {
+	if err := os.WriteFile(partial, kernel, 0o600); err != nil {
 		return err
 	}
 	if err := os.Rename(partial, filepath.Join(i.esp, defaultBootFile)); err != nil {
@@ -209,18 +209,18 @@ func (i installation) install(source fetcher, key *ecdsa.PublicKey) (bool, error
 		// The release is installed, and the VM runs the earlier one again.
 		return true, i.tryNext(entry)
 	}
-	// The entry and the boot file go before the slot changes, so each entry always describes the image in its slot.
+	// The entry and the kernel go before the slot changes, so each entry always describes the image in its slot.
 	if err := i.variables.removeFromBootOrder(entryNumber(i.unusedSlot)); err != nil {
 		return false, err
 	}
 	if err := i.variables.remove(entryVariable(i.unusedSlot)); err != nil {
 		return false, err
 	}
-	bootPath := filepath.Join(i.esp, bootFile(i.unusedSlot))
-	if err := os.Remove(bootPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+	kernel := filepath.Join(i.esp, kernelFile(i.unusedSlot))
+	if err := os.Remove(kernel); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, err
 	}
-	// The running release's signed PCR policy stays, and the unused slot's goes with its boot file.
+	// The running release's signed PCR policy stays, and the unused slot's goes with its kernel.
 	signedPolicies, err := filepath.Glob(filepath.Join(i.esp, imageDirectory, "release-*"+signedPCRPolicySuffix))
 	if err != nil {
 		return false, err
@@ -236,26 +236,18 @@ func (i installation) install(source fetcher, key *ecdsa.PublicKey) (bool, error
 	if err := writeFile(source, objectName(newest.Release, "image"), newest.Image, i.unusedSlotDevice, 0); err != nil {
 		return false, err
 	}
-	type download struct {
+	for _, download := range []struct {
 		object, target string
 		file           releaseFile
-	}
-	var downloads []download
-	if newest.UKI != nil {
-		downloads = append(downloads, download{"uki", bootPath, *newest.UKI})
-	}
-	if newest.Kernel != nil {
-		downloads = append(downloads, download{"kernel", bootPath, *newest.Kernel})
-	}
-	if newest.SignedPCRPolicy != nil {
-		downloads = append(downloads, download{"signed-pcr-policy", filepath.Join(i.esp, signedPCRPolicyPath(newest.Release)), *newest.SignedPCRPolicy})
-	}
-	for _, each := range downloads {
+	}{
+		{"signed-pcr-policy", filepath.Join(i.esp, signedPCRPolicyPath(newest.Release)), newest.SignedPCRPolicy},
+		{"kernel", kernel, newest.Kernel},
+	} {
 		partial := partialFile(i.esp)
-		if err := writeFile(source, objectName(newest.Release, each.object), each.file, partial, os.O_CREATE|os.O_TRUNC); err != nil {
+		if err := writeFile(source, objectName(newest.Release, download.object), download.file, partial, os.O_CREATE|os.O_TRUNC); err != nil {
 			return false, errors.Join(err, os.Remove(partial))
 		}
-		if err := os.Rename(partial, each.target); err != nil {
+		if err := os.Rename(partial, download.target); err != nil {
 			return false, err
 		}
 	}

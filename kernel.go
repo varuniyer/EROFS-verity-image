@@ -181,13 +181,13 @@ func releasePolicy(kernel []byte) (pcrPolicy, error) {
 // makePCRPolicy writes the PCR policy of a Secure Boot signed kernel and the digest of it that the PCR key signs.
 func makePCRPolicy(arguments []string) error {
 	flags := flag.NewFlagSet("pcr-policy", flag.ContinueOnError)
-	kernelFile := flags.String("kernel", "", "The value is the Secure Boot signed kernel.")
+	signedKernel := flags.String("kernel", "", "The value is the Secure Boot signed kernel.")
 	policyFile := flags.String("pcr-policy", "", "The value is the file that receives the PCR policy.")
 	approvedFile := flags.String("approved-policy", "", "The value is the file that receives the approved policy, which the PCR key signs.")
 	if err := parseFlags(flags, arguments); err != nil {
 		return err
 	}
-	kernel, err := os.ReadFile(*kernelFile)
+	kernel, err := os.ReadFile(*signedKernel)
 	if err != nil {
 		return err
 	}
