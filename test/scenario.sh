@@ -20,7 +20,7 @@ tar -C / -cf - --exclude=usr/share/edk2 --exclude=usr/include --exclude=usr/libe
     --exclude=usr/share/doc --exclude=usr/share/man --exclude=usr/lib64/python3.* usr etc bin sbin lib lib64 | tar -C "$tree" -xf -
 mkdir "$tree"/{dev,proc,sys,run,tmp,var,boot,root}
 install -m 0755 bin/erofs-verity-image "$tree"/usr/bin/erofs-verity-image
-install -m 0755 bin/guest-init.sh "$tree"/usr/bin/guest-init
+install -m 0755 bin/guest-init "$tree"/usr/bin/guest-init
 mkdir "$tree"/etc/erofs-verity-image
 cp keys/image.pub keys/pcr.pub "$tree"/etc/erofs-verity-image/
 echo '{"bucket":"releases","endpoint":"http://10.0.2.2:8000/objects","metadata":"http://10.0.2.2:8000"}' > "$tree"/etc/erofs-verity-image/config.json

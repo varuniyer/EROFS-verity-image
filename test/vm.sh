@@ -5,7 +5,7 @@ set -euo pipefail
 repository=$(dirname "$(dirname "$(realpath "$0")")")
 work=$(realpath "$1")
 mkdir -p "$work/bin"
-(cd "$repository" && CGO_ENABLED=0 go build -o "$work/bin/erofs-verity-image" . && CGO_ENABLED=0 go build -o "$work/bin/" ./test/fakeaws)
-cp "$repository/test/guest-init.sh" "$repository/test/scenario.sh" "$work/bin/"
+(cd "$repository" && CGO_ENABLED=0 go build -o "$work/bin/erofs-verity-image" . && CGO_ENABLED=0 go build -o "$work/bin/" ./test/fakeaws ./test/guest-init)
+cp "$repository/test/scenario.sh" "$work/bin/"
 podman build -q -t localhost/erofs-verity-image-test -f "$repository/test/Containerfile" "$repository/test" >/dev/null
 podman run --rm --init --network=private -v "$work:/work:Z" localhost/erofs-verity-image-test bash /work/bin/scenario.sh
