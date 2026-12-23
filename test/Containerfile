@@ -1,4 +1,13 @@
-# The tools of the VM test. Its own /usr is also the tree the test's images are made from, with Fedora's
-# kernel and the programs that erofs-verity-image runs on the VM.
+# The tools of the VM test, and the source and objects of its kernel in /kernel, which the test relinks for
+# each release. Its own /usr is also the tree the test's images are made from, with the kernel's modules and the
+# programs that erofs-verity-image runs on the VM.
 FROM registry.fedoraproject.org/fedora:45
-RUN dnf install -y --setopt=install_weak_deps=False erofs-utils veritysetup cryptsetup device-mapper tpm2-tools systemd-ukify systemd-boot-unsigned dosfstools mtools util-linux e2fsprogs kmod iproute xz openssl sbsigntools python3-virt-firmware qemu-system-aarch64-core edk2-aarch64 qemu-device-uefi-vars swtpm kernel-core kernel-modules-core
+RUN dnf install -y --setopt=install_weak_deps=False erofs-utils veritysetup cryptsetup device-mapper tpm2-tools dosfstools mtools util-linux e2fsprogs kmod iproute xz openssl sbsigntools python3-virt-firmware qemu-system-aarch64-core edk2-aarch64 qemu-device-uefi-vars swtpm gcc make flex bison bc openssl-devel elfutils-libelf-devel perl-interpreter gnupg2 diffutils findutils cpio
+COPY linux-signing-key.asc kernel.config /
+# The kernel is kernel.org's release of the version that Fedora packages, under its stable maintainer's signature.
+# The private half of the module signing key goes once the modules are signed, so a kept tree holds the certificate alone.
+RUN set -eu; version=$(dnf -q repoquery --latest-limit=1 --qf '%{version}' kernel-core); url=https://cdn.kernel.org/pub/linux/kernel/v${version%%.*}.x/linux-$version.tar; \
+    cd /tmp; curl -sSfO "$url.xz" -O "$url.sign"; unxz linux-$version.tar.xz; gpg -q --import /linux-signing-key.asc; gpg -q --verify linux-$version.tar.sign linux-$version.tar; \
+    mkdir /kernel; tar -C /kernel --strip-components=1 -xf linux-$version.tar; rm linux-$version.tar*; cd /kernel; \
+    make -s KCONFIG_ALLCONFIG=/kernel.config allnoconfig; make -s -j"$(nproc)" Image modules; make -s INSTALL_MOD_PATH=/usr modules_install; \
+    openssl x509 -in certs/signing_key.pem -out /tmp/certificate.pem; cat /tmp/certificate.pem > certs/signing_key.pem; cp .config base.config
