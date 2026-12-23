@@ -1,13 +1,10 @@
 package main
 
 import (
-	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha256"
 	"crypto/x509"
 	"debug/pe"
-	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -49,12 +46,6 @@ func (u ukiInputs) build(outputFile string, further ...string) error {
 	}
 	_, err = run(nil, "ukify", append(arguments, further...)...)
 	return err
-}
-
-// pcrPolicy holds the PCR 11 policy between the two passes, and it is the content of the UKI's .pcrsig section.
-type pcrPolicy struct {
-	PCR11     string `json:"pcr11_policy"`
-	Signature []byte `json:"signature,omitempty"`
 }
 
 // makeUKIPolicy writes the approved policy of this release. ukify computes the PCR 11
@@ -113,7 +104,7 @@ func makeUKIPolicy(arguments []string) error {
 	if len(pcrsig.SHA256) != 1 {
 		return fmt.Errorf("ukify wrote %d PCR policies instead of 1", len(pcrsig.SHA256))
 	}
-	approved, err := approvedPolicy(pcrsig.SHA256[0].PCR11, inputs.release)
+	approved, err := approvedPCR11Policy(pcrsig.SHA256[0].PCR11, inputs.release)
 	if err != nil {
 		return err
 	}
@@ -146,15 +137,11 @@ func makeUKI(arguments []string) error {
 	if err := json.Unmarshal(written, &policy); err != nil {
 		return err
 	}
-	text, err := os.ReadFile(*signatureFile)
-	if err != nil {
-		return err
-	}
-	if policy.Signature, err = base64.StdEncoding.DecodeString(strings.TrimSpace(string(text))); err != nil {
+	if policy.Signature, err = readBase64(*signatureFile); err != nil {
 		return err
 	}
 	// /var unlocks only under a signature that verifies under the public half the UKI embeds.
-	approved, err := approvedPolicy(policy.PCR11, inputs.release)
+	approved, err := approvedPCR11Policy(policy.PCR11, inputs.release)
 	if err != nil {
 		return err
 	}
@@ -162,9 +149,8 @@ func makeUKI(arguments []string) error {
 	if err != nil {
 		return err
 	}
-	hashed := sha256.Sum256(approved)
-	if err := rsa.VerifyPKCS1v15(public, crypto.SHA256, hashed[:], policy.Signature); err != nil {
-		return fmt.Errorf("the approved policy's signature fails to verify: %w", err)
+	if err := verifyApprovedPolicy(public, approved, policy.Signature); err != nil {
+		return err
 	}
 	temporary, err := os.MkdirTemp("", "uki")
 	if err != nil {

@@ -23,6 +23,8 @@ var commands = []struct {
 	{"uki-policy", makeUKIPolicy},
 	{"uki", makeUKI},
 	{"kernel-config", makeKernelConfig},
+	{"pcr-policy", makePCRPolicy},
+	{"signed-pcr-policy", makeSignedPCRPolicy},
 	{"disk", writeDisk},
 	{"manifest", writeManifest},
 	{"latest", writeLatest},

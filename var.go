@@ -146,7 +146,7 @@ func unsealKey(directory string, release uint64) ([]byte, error) {
 	if err := json.Unmarshal([]byte(strings.TrimRight(string(section), "\x00")), &policy); err != nil {
 		return nil, err
 	}
-	approved, err := approvedPolicy(policy.PCR11, release)
+	approved, err := approvedPCR11Policy(policy.PCR11, release)
 	if err != nil {
 		return nil, err
 	}
