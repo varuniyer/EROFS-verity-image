@@ -7,7 +7,6 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -158,11 +157,7 @@ func releasePolicy(kernel []byte) (pcrPolicy, error) {
 	// The separator event measures 4 zero bytes.
 	attempt := extendWith(extendWith(make([]byte, sha256.Size), calling), "\x00\x00\x00\x00")
 	for range policyBranches {
-		branch := binary.BigEndian.AppendUint32(make([]byte, sha256.Size), 0x0000017F) // TPM_CC_PolicyPCR
-		branch = binary.BigEndian.AppendUint32(branch, 1)
-		branch = binary.BigEndian.AppendUint16(branch, tpmAlgorithmSHA256)
-		branch = append(branch, 3, 1<<bootPCR, 0, 0)
-		policy.Branches = append(policy.Branches, sha256Of(branch, sha256Of(extendWith(sha256Of(attempt, digest), unlockPhase))))
+		policy.Branches = append(policy.Branches, bootPCRPolicy(extendWith(sha256Of(attempt, digest), unlockPhase)))
 		attempt = extendWith(extendWith(attempt, returning), calling)
 	}
 	return policy, nil

@@ -52,5 +52,10 @@ func checkBoot(arguments []string) error {
 		log.Printf("release %d passed its boot check", running)
 	}
 	// Every boot of a release that passed raises the counter, so a run that stopped after markPassed ends here.
-	return raiseCounter(running)
+	connection, err := openTPM()
+	if err != nil {
+		return err
+	}
+	defer connection.close()
+	return connection.raiseCounter(running)
 }

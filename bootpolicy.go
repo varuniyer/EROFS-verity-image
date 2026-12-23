@@ -11,8 +11,6 @@ import (
 const (
 	counterIndex = 0x01800000
 	counterSize  = 8
-
-	tpmAlgorithmSHA256 = 0x000B
 )
 
 // bootPCR is the register that the firmware extends with the hash of each image it starts, before the image runs.
@@ -36,32 +34,35 @@ func sha256Of(parts ...[]byte) []byte {
 
 func extendWith(pcr []byte, event string) []byte { return sha256Of(pcr, sha256Of([]byte(event))) }
 
+// bootPCRPolicy is the digest of a TPM2_PolicyPCR that requires the boot PCR to hold the value.
+func bootPCRPolicy(value []byte) []byte {
+	policy := binary.BigEndian.AppendUint32(make([]byte, sha256.Size), tpmPolicyPCR)
+	return sha256Of(append(policy, pcrSelection(bootPCR)...), sha256Of(value))
+}
+
+// counterComparison returns the operand of "counter <= release", and then the offset 0 followed by
+// TPM_EO_UNSIGNED_LE.
+func counterComparison(release uint64) (operand, comparison []byte) {
+	return binary.BigEndian.AppendUint64(nil, release), be16(0, 9)
+}
+
 // approvedPolicy is a PolicyOR of the branches followed by the TPM's PolicyNV of "counter <= release". The
 // result is what the PCR key signs for the release.
 func approvedPolicy(branches [][]byte, release uint64) ([]byte, error) {
 	if len(branches) != policyBranches {
 		return nil, fmt.Errorf("the policy holds %d branches instead of %d", len(branches), policyBranches)
 	}
-	policy := binary.BigEndian.AppendUint32(make([]byte, sha256.Size), 0x00000171) // TPM_CC_PolicyOR
+	policy := binary.BigEndian.AppendUint32(make([]byte, sha256.Size), tpmPolicyOR)
 	for _, branch := range branches {
 		if len(branch) != sha256.Size {
 			return nil, fmt.Errorf("a policy branch holds %d bytes", len(branch))
 		}
 		policy = append(policy, branch...)
 	}
-	// The TPM names the counter by the algorithm's ID and the SHA-256 hash of the counter's public area. The
-	// area holds the index, the algorithm, the attributes, an empty authPolicy, and the size. The attributes are
-	// TPMA_NV_AUTHWRITE, TPM_NT_COUNTER, TPMA_NV_AUTHREAD, TPMA_NV_NO_DA, and TPMA_NV_WRITTEN.
-	public := binary.BigEndian.AppendUint32(nil, counterIndex)
-	public = binary.BigEndian.AppendUint16(public, tpmAlgorithmSHA256)
-	public = binary.BigEndian.AppendUint32(public, 0x00000004|0x00000010|0x00040000|0x02000000|0x20000000)
-	public = binary.BigEndian.AppendUint16(public, 0)
-	public = binary.BigEndian.AppendUint16(public, counterSize)
-	// The TPM hashes these three into the policy, so each matches the tpm2_policynv that unlock-var runs.
-	operand := binary.BigEndian.AppendUint64(nil, release)
-	operand = binary.BigEndian.AppendUint16(operand, 0)
-	operand = binary.BigEndian.AppendUint16(operand, 0x0009)             // TPM_EO_UNSIGNED_LE
-	policy = binary.BigEndian.AppendUint32(sha256Of(policy), 0x00000149) // TPM_CC_PolicyNV
-	policy = binary.BigEndian.AppendUint16(append(policy, sha256Of(operand)...), tpmAlgorithmSHA256)
-	return sha256Of(policy, sha256Of(public)), nil
+	// The TPM names the counter by the algorithm's ID and the SHA-256 hash of the counter's public area.
+	// The TPM hashes these three into the policy, so each matches the TPM2_PolicyNV that unlock-var sends.
+	operand, comparison := counterComparison(release)
+	policy = binary.BigEndian.AppendUint32(sha256Of(policy), tpmPolicyNV)
+	policy = binary.BigEndian.AppendUint16(append(policy, sha256Of(operand, comparison)...), tpmAlgorithmSHA256)
+	return sha256Of(policy, sha256Of(counterArea(counterAttributes|nvWritten))), nil
 }

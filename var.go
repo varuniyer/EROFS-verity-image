@@ -2,182 +2,106 @@ package main
 
 import (
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
-	"encoding/binary"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"strings"
 )
 
 // sealedPCRs are the registers that the sealed key holds by value: the Secure Boot state and certificate, and
 // PCR 12, where a boot loader measures what it passes to a kernel.
-const sealedPCRs = "sha256:7,12"
+var sealedPCRs = []int{7, 12}
 
 // sealedKeyHandle is the persistent handle of /var's volume key. The TPM holds the key, apart from the disk, and
 // releases it only under the sealed object's policy.
-const sealedKeyHandle = "0x81000100"
+const sealedKeyHandle = 0x81000100
 
 const (
 	volumeCipher  = "aes-xts-plain64"
 	volumeKeySize = 64
 )
 
-func extendBootPCR(word string) error {
-	_, err := tpm(nil, "pcrextend", fmt.Sprintf("%d:sha256=%x", bootPCR, sha256.Sum256([]byte(word))))
-	return err
-}
-
-// hasHandle reports whether tpm2_getcap lists the handle in the group.
-func hasHandle(group, handle string) (bool, error) {
-	listed, err := tpm(nil, "getcap", group)
-	for _, line := range strings.Split(string(listed), "\n") {
-		if strings.EqualFold(strings.TrimPrefix(line, "- "), handle) {
-			return true, nil
-		}
+// loadPCRKey loads the PCR key's public half from the verity-protected image.
+func loadPCRKey(connection tpm) (uint32, []byte, error) {
+	public, err := readPublicKey[*rsa.PublicKey](configurationDirectory + "/pcr.pub")
+	if err != nil {
+		return 0, nil, err
 	}
-	return false, err
+	return connection.loadPublic(public.N.Bytes(), public.E)
 }
 
-// lockHierarchy gives a TPM hierarchy a random password and discards it. Clearing the TPM takes the lockout
-// password, and removing or replacing the counter or the key takes the owner's, so both then stay.
-func lockHierarchy(hierarchy string) error {
-	properties, err := tpm(nil, "getcap", "properties-variable")
+// sealingPolicy computes, in a trial session, the policy of the sealed key: a policy that the PCR key signed,
+// and PCR 7 and 12 as they are now. The digest leaves out the signed policy itself.
+func sealingPolicy(connection tpm) ([]byte, error) {
+	key, name, err := loadPCRKey(connection)
+	if err != nil {
+		return nil, err
+	}
+	connection.flush(key)
+	session, err := connection.startSession(tpmTrialSession)
+	if err != nil {
+		return nil, err
+	}
+	defer connection.flush(session)
+	// The ticket is that of a trial session, which computes the policy and only records the signer's name.
+	if err := connection.policyAuthorize(session, make([]byte, sha256.Size), name, slices.Concat(be16(0x8022), be32(tpmNullHandle), sized(nil))); err != nil {
+		return nil, err
+	}
+	if err := connection.policyPCR(session, sealedPCRs...); err != nil {
+		return nil, err
+	}
+	return connection.policyDigest(session)
+}
+
+// sealKey seals the volume key and keeps the sealed object in the TPM.
+func sealKey(connection tpm, key []byte) error {
+	policy, err := sealingPolicy(connection)
 	if err != nil {
 		return err
 	}
-	for _, line := range strings.Split(string(properties), "\n") {
-		name, value, _ := strings.Cut(strings.TrimSpace(line), ":")
-		if name == hierarchy+"AuthSet" {
-			if strings.TrimSpace(value) != "0" {
-				return nil
-			}
-			password := make([]byte, sha256.Size)
-			rand.Read(password)
-			_, err := tpm(password, "changeauth", "-c", hierarchy, "file:-")
-			return err
-		}
-	}
-	return fmt.Errorf("the TPM's report lacks %sAuthSet", hierarchy)
-}
-
-func defineCounter() error {
-	defined, err := hasHandle("handles-nv-index", counterHandle)
-	if err != nil {
-		return err
-	}
-	if !defined {
-		if _, err := tpm(nil, "nvdefine", "-C", "o", "-s", strconv.Itoa(counterSize), "-a", "authread|authwrite|nt=counter|no_da", counterHandle); err != nil {
-			return err
-		}
-	}
-	// A counter holds a value only once it has been incremented.
-	if _, err := readCounter(); err != nil {
-		if _, err := tpm(nil, "nvincrement", "-C", counterHandle, counterHandle); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// loadPCRKey loads the PCR key's public half from the verity-protected image and returns its context and name files. The sealed key's
-// policy holds the name, which covers the attributes, so every release states them the same.
-func loadPCRKey(directory string) (context, name string, err error) {
-	context, name = filepath.Join(directory, "key.context"), filepath.Join(directory, "key.name")
-	_, err = tpm(nil, "loadexternal", "-C", "o", "-G", "rsa", "-g", "sha256", "-a", "userwithauth|sign", "-u", configurationDirectory+"/pcr.pub", "-c", context, "-n", name)
-	return context, name, err
-}
-
-func filesIn(directory string) func(name string) string {
-	return func(name string) string { return filepath.Join(directory, name) }
-}
-
-// sealKey seals the volume key under two conditions: a policy that the PCR key signed, and PCR 7 and 12 as
-// they are now, and keeps the sealed object in the TPM.
-func sealKey(directory string, key []byte) error {
-	_, name, err := loadPCRKey(directory)
-	if err != nil {
-		return err
-	}
-	file := filesIn(directory)
-	// A trial session computes the policy. The digest leaves out its approved policy.
-	if err := os.WriteFile(file("any.policy"), make([]byte, sha256.Size), 0o600); err != nil {
-		return err
-	}
-	for _, step := range [][]string{
-		{"startauthsession", "-S", file("trial")},
-		{"policyauthorize", "-S", file("trial"), "-n", name, "-i", file("any.policy")},
-		{"policypcr", "-S", file("trial"), "-l", sealedPCRs, "-L", file("seal.policy")},
-		{"flushcontext", file("trial")},
-		{"createprimary", "-C", "o", "-G", "ecc", "-c", file("primary.context")},
-	} {
-		if _, err := tpm(nil, step[0], step[1:]...); err != nil {
-			return err
-		}
-	}
-	if _, err := tpm(key, "create", "-C", file("primary.context"), "-L", file("seal.policy"), "-a", "fixedtpm|fixedparent|adminwithpolicy|noda",
-		"-i", "-", "-u", file("sealed.public"), "-r", file("sealed.private")); err != nil {
-		return err
-	}
-	for _, step := range [][]string{
-		{"load", "-C", file("primary.context"), "-u", file("sealed.public"), "-r", file("sealed.private"), "-c", file("sealed.context")},
-		{"evictcontrol", "-C", "o", "-c", file("sealed.context"), sealedKeyHandle},
-	} {
-		if _, err := tpm(nil, step[0], step[1:]...); err != nil {
-			return err
-		}
-	}
-	return nil
+	return connection.seal(key, policy, sealedKeyHandle)
 }
 
 // unsealKey has the TPM release the volume key. The TPM refuses unless the boot PCR, the counter, and the
 // signature agree, and PCR 7 and 12 hold what they held at the first boot.
-func unsealKey(directory string, release uint64, policy pcrPolicy) ([]byte, error) {
+func unsealKey(connection tpm, release uint64, policy pcrPolicy) ([]byte, error) {
 	approved, err := approvedPolicy(policy.Branches, release)
 	if err != nil {
 		return nil, err
 	}
-	file := filesIn(directory)
-	for name, content := range map[string][]byte{
-		"approved.policy": approved,
-		"signature":       policy.Signature,
-		"release":         binary.BigEndian.AppendUint64(nil, release),
-	} {
-		if err := os.WriteFile(file(name), content, 0o600); err != nil {
-			return nil, err
-		}
-	}
-	var branches []string
-	for index, branch := range policy.Branches {
-		branches = append(branches, file(fmt.Sprintf("branch-%d", index)))
-		if err := os.WriteFile(branches[index], branch, 0o600); err != nil {
-			return nil, err
-		}
-	}
-	context, name, err := loadPCRKey(directory)
+	key, name, err := loadPCRKey(connection)
 	if err != nil {
 		return nil, err
 	}
-	session := file("session")
-	for _, step := range [][]string{
-		{"verifysignature", "-c", context, "-g", "sha256", "-m", file("approved.policy"), "-s", file("signature"), "-f", "rsassa", "-t", file("ticket")},
-		{"startauthsession", "--policy-session", "-S", session},
-		{"policypcr", "-S", session, "-l", fmt.Sprintf("sha256:%d", bootPCR)},
-		{"policyor", "-S", session, "sha256:" + strings.Join(branches, ",")},
-		{"policynv", "-S", session, "-C", counterHandle, "-i", file("release"), counterHandle, "ule"},
-		{"policyauthorize", "-S", session, "-i", file("approved.policy"), "-n", name, "-t", file("ticket")},
-		{"policypcr", "-S", session, "-l", sealedPCRs},
+	defer connection.flush(key)
+	digest := sha256.Sum256(approved)
+	ticket, err := connection.verifySignature(key, digest[:], policy.Signature)
+	if err != nil {
+		return nil, err
+	}
+	session, err := connection.startSession(tpmPolicySession)
+	if err != nil {
+		return nil, err
+	}
+	defer connection.flush(session)
+	for _, step := range []func() error{
+		func() error { return connection.policyPCR(session, bootPCR) },
+		func() error { return connection.policyOR(session, policy.Branches) },
+		func() error { return connection.policyCounterAtMost(session, release) },
+		func() error { return connection.policyAuthorize(session, approved, name, ticket) },
+		func() error { return connection.policyPCR(session, sealedPCRs...) },
 	} {
-		if _, err := tpm(nil, step[0], step[1:]...); err != nil {
+		if err := step(); err != nil {
 			return nil, err
 		}
 	}
-	defer tpm(nil, "flushcontext", session)
-	return tpm(nil, "unseal", "-c", sealedKeyHandle, "-p", "session:"+session)
+	return connection.unseal(sealedKeyHandle, session)
 }
 
 // cryptsetup runs cryptsetup with the volume key on the pipes it reads as /proc/self/fd/3 and 4. luksFormat
@@ -257,11 +181,11 @@ func listedPartition(disk string, table partitionTable, wanted tablePartition) (
 
 // createVar makes an empty encrypted /var under a new key and seals the key. Every earlier content of the
 // partition is lost, so a boot that stops before the seal starts over.
-func createVar(directory, disk string, release uint64) error {
-	if err := defineCounter(); err != nil {
+func createVar(connection tpm, disk string, release uint64) error {
+	if err := connection.defineCounter(); err != nil {
 		return err
 	}
-	count, err := readCounter()
+	count, err := connection.readCounter()
 	if err != nil {
 		return err
 	}
@@ -288,7 +212,7 @@ func createVar(directory, disk string, release uint64) error {
 	if _, err := run(nil, "cryptsetup", "close", "var"); err != nil {
 		return err
 	}
-	return sealKey(directory, key)
+	return sealKey(connection, key)
 }
 
 // checkCipher fails unless the active mapping is one crypt target with the cipher. The LUKS2 header on the disk
@@ -335,31 +259,36 @@ func unlockVar(arguments []string) (failure error) {
 	}); err != nil {
 		return err
 	}
-	if err := lockHierarchy("lockout"); err != nil {
+	connection, err := openTPM()
+	if err != nil {
 		return err
 	}
-	sealed, err := hasHandle("handles-persistent", sealedKeyHandle)
+	defer connection.close()
+	if err := connection.lockHierarchy(tpmLockout); err != nil {
+		return err
+	}
+	sealed, err := connection.hasHandle(sealedKeyHandle)
 	if err != nil {
 		return err
 	}
 	if !sealed {
-		if err := createVar(directory, slot.diskName, booted.release); err != nil {
+		if err := createVar(connection, slot.diskName, booted.release); err != nil {
 			return err
 		}
 	}
-	if err := lockHierarchy("owner"); err != nil {
+	if err := connection.lockHierarchy(tpmOwner); err != nil {
 		return err
 	}
 	volume, err := varPartition(slot.diskName)
 	if err != nil {
 		return err
 	}
-	if err := extendBootPCR(unlockPhase); err != nil {
+	if err := connection.extendPCR(bootPCR, unlockPhase); err != nil {
 		return err
 	}
 	// Extending the boot PCR with sysinit ends the signed phase for every later process, whether or not the unlock succeeds.
-	defer func() { failure = errors.Join(failure, extendBootPCR("sysinit")) }()
-	key, err := unsealKey(directory, booted.release, policy)
+	defer func() { failure = errors.Join(failure, connection.extendPCR(bootPCR, "sysinit")) }()
+	key, err := unsealKey(connection, booted.release, policy)
 	if err != nil {
 		return err
 	}

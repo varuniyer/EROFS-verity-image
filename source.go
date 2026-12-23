@@ -26,7 +26,7 @@ const latestObject = "latest"
 
 // configurationDirectory is in the verity-protected image, so /etc's overlay is all that could change it, and
 // only root in the running VM writes the overlay.
-const configurationDirectory = "/etc/erofs-verity-image"
+var configurationDirectory = "/etc/erofs-verity-image"
 
 // configuration is config.json. A test sets Endpoint and Metadata to stand-ins for the bucket and IMDS.
 type configuration struct {
