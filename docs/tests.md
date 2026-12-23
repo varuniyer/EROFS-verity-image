@@ -6,7 +6,7 @@
 
 ## VM Test
 
-`test/vm.sh DIRECTORY` builds a container with Fedora's tools and a small kernel from kernel.org's signed source, relinks that kernel for each release, makes releases with the build commands of [Building a Release](building.md), and boots them in QEMU without KVM, with UEFI Secure Boot, an NVMe disk, and swtpm. QEMU supplies the firmware and swtpm the TPM, openssl and sbsign stand in for KMS, and `test/fakeaws` stands in for IMDS and S3. The guest's init is `test/guest-init`. The test checks that:
+`go run ./test/vm DIRECTORY`, from the repository's root, builds a container with Fedora's tools and a small kernel from kernel.org's signed source, relinks that kernel for each release, makes releases with the build commands of [Building a Release](building.md), and boots them in QEMU without KVM, with UEFI Secure Boot, an NVMe disk, and swtpm. QEMU supplies the firmware and swtpm the TPM, openssl and sbsign stand in for KMS, and `test/fakeaws` stands in for IMDS and S3. `test/build-kernel` builds the kernel in the container, `test/scenario` makes the releases and boots them there, and the guest's init is `test/guest-init`. The test checks that:
 
 - the first boot creates `/var`, and a second unseal in the same boot is refused,
 - the sealed key, the counter, and a clear of the TPM are refused to root,

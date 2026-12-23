@@ -6,6 +6,6 @@ RUN ["dnf", "install", "-y", "--setopt=install_weak_deps=False", "erofs-utils", 
      "util-linux", "e2fsprogs", "kmod", "iproute", "xz", "openssl", "sbsigntools", "python3-virt-firmware", "qemu-system-aarch64-core", "edk2-aarch64", \
      "qemu-device-uefi-vars", "swtpm", "gcc", "make", "flex", "bison", "bc", "openssl-devel", "elfutils-libelf-devel", "perl-interpreter", "gnupg2", "diffutils", \
      "findutils", "cpio"]
-# test/vm.sh builds build-kernel from test/build-kernel and puts it in the context beside these files.
+# test/vm builds build-kernel from test/build-kernel and puts it in the context beside these files.
 COPY linux-signing-key.asc kernel.config build-kernel /
 RUN ["/build-kernel"]

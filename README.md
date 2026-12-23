@@ -12,7 +12,7 @@ You need an arm64 machine with Go, podman, and a checkout of this repository.
    ```
 2. Build releases, boot them in QEMU with Secure Boot and a software TPM, and watch them update, fall back, and refuse a downgrade (see [Tests](docs/tests.md)):
    ```
-   test/vm.sh "$(mktemp -d)"
+   go run ./test/vm "$(mktemp -d)"
    ```
 
 ## Documentation

@@ -14,4 +14,4 @@ work=$(mktemp -d "${TMPDIR:-/var/tmp}/erofs-verity-image.XXXXXX")
 # The test's container writes files as its own user IDs. Without root, podman's user namespace owns them,
 # and podman unshare enters it. Root owns every file, and podman unshare refuses root.
 trap 'if [ "$(id -u)" = 0 ]; then rm -rf "$work"; else podman unshare rm -rf "$work"; fi' EXIT
-test/vm.sh "$work"
+go run ./test/vm "$work"
