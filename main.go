@@ -24,6 +24,10 @@ var commands = []struct {
 
 func main() {
 	log.SetFlags(0)
+	// The initramfs holds this binary as /init, which the kernel starts as process 1.
+	if os.Getpid() == 1 {
+		initialize()
+	}
 	var names []string
 	for _, command := range commands {
 		if len(os.Args) > 1 && os.Args[1] == command.name {

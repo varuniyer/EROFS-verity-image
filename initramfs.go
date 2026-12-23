@@ -13,6 +13,9 @@ import (
 	"strings"
 )
 
+// moduleList names the file of the initramfs that lists its modules in the order to load them.
+const moduleList = "modules/load"
+
 // cpio writes an archive in the newc format, which the kernel unpacks as an initramfs.
 type cpio struct {
 	writer io.Writer
@@ -135,7 +138,7 @@ func makeInitramfs(arguments []string) error {
 		archive.add(name, isRegular|0o644, 0, 0, content)
 		list.WriteString(name + "\n")
 	}
-	archive.add("modules/load", isRegular|0o644, 0, 0, []byte(list.String()))
+	archive.add(moduleList, isRegular|0o644, 0, 0, []byte(list.String()))
 	archive.add("TRAILER!!!", 0, 0, 0, nil)
 	if archive.err != nil {
 		return archive.err
