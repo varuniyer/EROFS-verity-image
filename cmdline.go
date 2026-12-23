@@ -15,6 +15,10 @@ type kernelArguments struct {
 	init    *string
 }
 
+func (a kernelArguments) String() string {
+	return fmt.Sprintf("iu.release=%d iu.verity=%d:%s:%s", a.release, a.verity.DataBlocks, a.verity.Salt, a.verity.RootHash)
+}
+
 func parseKernelArguments(line string) (kernelArguments, error) {
 	var parsed kernelArguments
 	seen := map[string]int{}
