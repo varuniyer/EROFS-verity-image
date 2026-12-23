@@ -57,6 +57,8 @@ umount /tmp/esp
 erofs_verity_image() { PATH=/nonexistent /usr/bin/erofs-verity-image "$@"; }
 if ! erofs_verity_image unlock-var; then
     say "VAR LOCKED"
+    erofs_verity_image boot-check -timeout 40s
+    say "boot-check exit $?"
     finish
 fi
 mount /dev/mapper/var /var && say "VAR UNLOCKED"

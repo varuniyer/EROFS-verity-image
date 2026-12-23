@@ -4,7 +4,9 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -75,6 +77,23 @@ const (
 	volumeKeySize    = 64
 	volumeSectorSize = 4096
 )
+
+// mappingNames matches the file that holds each device-mapper device's name.
+var mappingNames = "/sys/block/dm-*/dm/name"
+
+// findMapping returns the sysfs directory dm of the device-mapper device with the name, if there is one.
+func findMapping(name string) (string, bool, error) {
+	paths, err := filepath.Glob(mappingNames)
+	if err != nil {
+		return "", false, err
+	}
+	for _, path := range paths {
+		if held, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(held)) == name {
+			return filepath.Dir(path), true, nil
+		}
+	}
+	return "", false, nil
+}
 
 // varMapping names the device-mapper device of /var.
 const varMapping = "var"

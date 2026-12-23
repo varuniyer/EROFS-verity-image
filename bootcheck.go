@@ -8,9 +8,9 @@ import (
 	"time"
 )
 
-// checkBoot keeps a new release when it can read and verify the bucket's latest manifest, which is what
-// receiving a fix takes. It then marks the release as passed and raises the release counter. A release on trial that
-// fails to read the manifest reboots, after which the firmware starts the release in BootOrder.
+// checkBoot keeps a new release that unlocked /var and can read and verify the bucket's latest manifest, which
+// is what receiving a fix takes. It then marks the release as passed and raises the release counter. A release
+// on trial that fails either condition reboots, after which the firmware starts the release in BootOrder.
 func checkBoot(arguments []string) error {
 	flags := flag.NewFlagSet("boot-check", flag.ContinueOnError)
 	timeout := flags.Duration("timeout", 5*time.Minute, "The value is how long a release on trial tries to read the latest manifest.")
@@ -33,6 +33,17 @@ func checkBoot(arguments []string) error {
 		return err
 	}); err != nil {
 		return err
+	}
+	// The raised counter refuses /var's key to the previous release, so a release that left /var locked stops here.
+	if _, unlocked, err := findMapping(varMapping); err != nil {
+		return err
+	} else if !unlocked {
+		locked := errors.New("/var is locked")
+		if !onTrial {
+			return locked
+		}
+		log.Printf("release %d failed its boot check: %v", running, locked)
+		return errors.Join(locked, reboot())
 	}
 	if onTrial {
 		deadline := time.Now().Add(*timeout)

@@ -11,7 +11,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 )
 
@@ -355,16 +354,12 @@ func update(arguments []string) error {
 
 // rootSlot returns the slot partition that the root mapping reads.
 func rootSlot(partitions []partition) (partition, error) {
-	names, err := filepath.Glob("/sys/block/dm-*/dm/name")
+	mapping, found, err := findMapping(rootMapping)
 	if err != nil {
 		return partition{}, err
 	}
-	for _, path := range names {
-		name, err := os.ReadFile(path)
-		if err != nil || strings.TrimSpace(string(name)) != rootMapping {
-			continue
-		}
-		slaves, err := os.ReadDir(filepath.Join(filepath.Dir(path), "../slaves"))
+	if found {
+		slaves, err := os.ReadDir(filepath.Join(mapping, "../slaves"))
 		if err != nil {
 			return partition{}, err
 		}

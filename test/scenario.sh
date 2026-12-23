@@ -113,6 +113,8 @@ boot() {
         -netdev user,id=network -device virtio-net-pci,netdev=network,romfile= "${qemu_arguments[@]}" \
         -chardev socket,id=tpm,path=tpm.socket -tpmdev emulator,id=tpm0,chardev=tpm -device tpm-tis-device,tpmdev=tpm0 \
         < /dev/null > "$log" 2>&1 || echo "boot $boots: qemu exited $?"
+    # A boot that left /var locked fails its boot check.
+    ! grep -aqF 'guest: VAR LOCKED' "$log" || refute 'passed its boot check'
     echo "--- boot $boots"
     grep -aE 'guest:|erofs-verity-image|Kernel panic|Secure Boot|release [0-9]' "$log" | grep -av 'Kernel command line' | sed 's/\r//' || true
 }
@@ -225,6 +227,7 @@ expect 'guest: BootCurrent a000'
 expect 'guest: BootOrder a001 a000'
 expect 'guest: erofs-verity-image.release=1'
 expect 'guest: VAR LOCKED'
+expect 'release 1 failed its boot check: /var is locked'
 refute 'guest: VAR UNLOCKED'
 # Release 2's signed PCR policy under release 1's name holds release 2's kernel hash.
 mcopy -o -i "$(esp_image)" releases/2/signed-pcr-policy ::/EFI/erofs-verity-image/release-1.signed-pcr-policy.json

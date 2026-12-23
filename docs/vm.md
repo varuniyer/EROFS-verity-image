@@ -5,7 +5,7 @@
 The deployment's init runs these as root:
 
 - `erofs-verity-image unlock-var` runs once in each boot, before `/var` is mounted, and maps it as `/dev/mapper/var`. The first boot creates the partition, the key, and the counter.
-- `erofs-verity-image boot-check` runs once in each boot, after the services start. `-timeout` bounds how long a release on trial tries to read `latest`, 5 minutes by default.
+- `erofs-verity-image boot-check` runs once in each boot, after the services start. It fails unless `unlock-var` mapped `/var`. `-timeout` bounds how long a release on trial tries to read `latest`, 5 minutes by default.
 - `erofs-verity-image update` runs periodically.
 
 ## Configuration
