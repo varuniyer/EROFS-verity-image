@@ -24,6 +24,8 @@ install -m 0755 bin/guest-init.sh "$tree"/usr/bin/guest-init
 mkdir "$tree"/etc/erofs-verity-image
 cp keys/image.pub keys/pcr.pub "$tree"/etc/erofs-verity-image/
 echo '{"bucket":"releases","endpoint":"http://10.0.2.2:8000/objects","metadata":"http://10.0.2.2:8000"}' > "$tree"/etc/erofs-verity-image/config.json
+mkdir -p "$tree"/usr/share/erofs-verity-image
+erofs-verity-image var-template -output "$tree"/usr/share/erofs-verity-image/var.ext4.gz
 echo 'console=ttyAMA0 lockdown=confidentiality oops=panic panic=10 init=/usr/bin/guest-init' > cmdline
 erofs-verity-image initramfs -modules "$modules" -init bin/erofs-verity-image -output initramfs.cpio.gz
 grep -q "PRIVATE KEY" /kernel/certs/signing_key.pem && { echo "FAIL: the kernel tree keeps the module signing key"; exit 1; }
@@ -135,6 +137,9 @@ boot
 expect 'guest: secure boot 1'
 expect 'guest: failed boot options 0'
 expect 'guest: VAR UNLOCKED'
+# The filesystem has grown from the template's 512 MiB to the partition, and the table holds the key's name alone.
+expect 'guest: var blocks match the partition'
+expect 'guest: var table aes-xts-plain64 :64:logon:erofs-verity-image:var'
 expect 'second unlock refused'
 expect 'key removal refused'
 expect 'counter removal refused'

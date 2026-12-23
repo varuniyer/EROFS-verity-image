@@ -48,4 +48,10 @@ The first disk is a file or a volume:
 erofs-verity-image disk -image image -kernel kernel -signed-pcr-policy signed-pcr-policy -output /dev/disk/by-id/...
 ```
 
-`-esp-mebibytes` and `-slot-mebibytes` size the ESP and each slot, 1024 and 4096 by default. A later image must fit the slot that the first disk made. The build runs `make` with the kernel's toolchain, `mkfs.erofs`, `veritysetup`, `sfdisk`, `mkfs.fat`, `mmd`, and `mcopy`.
+The root tree holds `/usr/share/erofs-verity-image/var.ext4.gz`, the empty filesystem of `/var`, which the build makes before `make-image`:
+
+```
+erofs-verity-image var-template -output var.ext4.gz
+```
+
+`-esp-mebibytes` and `-slot-mebibytes` size the ESP and each slot, 1024 and 4096 by default. A later image must fit the slot that the first disk made. The build runs `make` with the kernel's toolchain, `mke2fs`, `mkfs.erofs`, `veritysetup`, `sfdisk`, `mkfs.fat`, `mmd`, and `mcopy`.

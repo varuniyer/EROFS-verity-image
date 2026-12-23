@@ -5,10 +5,12 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"flag"
 	"fmt"
 	"hash/crc32"
 	"io"
 	"os"
+	"path/filepath"
 	"syscall"
 	"unsafe"
 )
@@ -18,6 +20,41 @@ import (
 var varTemplate = "/usr/share/erofs-verity-image/var.ext4.gz"
 
 const superblockOffset = 1024
+
+// writeVarTemplate has mke2fs make the empty filesystem of /var, with metadata_csum_seed and nothing left for
+// the kernel to initialize later, and writes it compressed.
+func writeVarTemplate(arguments []string) error {
+	flags := flag.NewFlagSet("var-template", flag.ContinueOnError)
+	output := flags.String("output", "", "The value is the .ext4.gz file to write.")
+	if err := parseFlags(flags, arguments); err != nil {
+		return err
+	}
+	directory, err := os.MkdirTemp("", "var-template")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(directory)
+	plain := filepath.Join(directory, "var.ext4")
+	if _, err := run(nil, "mke2fs", "-q", "-t", "ext4", "-b", "4096", "-I", "256", "-i", "16384", "-O", "metadata_csum,metadata_csum_seed",
+		"-J", "size=128", "-E", "lazy_itable_init=0,lazy_journal_init=0,nodiscard", plain, "512M"); err != nil {
+		return err
+	}
+	source, err := os.Open(plain)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	file, err := os.Create(*output)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	compressed := gzip.NewWriter(file)
+	if _, err := io.Copy(compressed, source); err != nil {
+		return err
+	}
+	return errors.Join(compressed.Close(), file.Close())
+}
 
 // ownIdentity gives the template's superblock a random UUID and directory hash seed, so each VM gets its own.
 // The template takes metadata_csum_seed, which keeps the UUID out of every checksum but the superblock's own.

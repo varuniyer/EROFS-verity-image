@@ -2,7 +2,7 @@
 
 ## Disk
 
-The disk has a GPT with four partitions: the ESP, `root-a`, `root-b`, and `var`. A slot holds an EROFS filesystem and, after it, its dm-verity hash tree without a superblock. The build writes the first three partitions, and the first boot adds `var` in the space that the VM's volume has beyond them. The ESP holds each slot's kernel as `EFI/erofs-verity-image/root-a.efi` or `root-b.efi`, the signed PCR policy of each of those releases as `EFI/erofs-verity-image/release-N.signed-pcr-policy.json`, and the firmware's default boot file, `EFI/BOOT/BOOTAA64.EFI`. The updater writes only slots, files on the ESP, and UEFI variables, and leaves the partition table as it is.
+The disk has a GPT with four partitions: the ESP, `root-a`, `root-b`, and `var`. A slot holds an EROFS filesystem and, after it, its dm-verity hash tree without a superblock. The build writes the first three partitions, and the first boot adds `var` in the space that the VM's volume has beyond them. The ESP holds each slot's kernel as `EFI/erofs-verity-image/root-a.efi` or `root-b.efi`, the signed PCR policy of each of those releases as `EFI/erofs-verity-image/release-N.signed-pcr-policy.json`, and the firmware's default boot file, `EFI/BOOT/BOOTAA64.EFI`. `var` takes all the space after the slots and at least 512 MiB. It holds an ext4 filesystem under dm-crypt, which the first boot writes from the image's template and grows with the kernel's resize ioctl. The updater writes only slots, files on the ESP, and UEFI variables, and leaves the partition table as it is.
 
 ## Boot Entries
 

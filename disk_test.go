@@ -1,8 +1,6 @@
 package main
 
 import (
-	"compress/gzip"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -77,37 +75,18 @@ func TestAppendPartition(t *testing.T) {
 	}
 }
 
-// makeVarTemplate writes a compressed, empty 512 MiB ext4 filesystem with metadata_csum_seed.
-func makeVarTemplate(t *testing.T, path string) {
-	plain := strings.TrimSuffix(path, ".gz")
-	command(t, "", "mke2fs", "-q", "-t", "ext4", "-b", "4096", "-I", "256", "-i", "16384", "-O", "metadata_csum,metadata_csum_seed",
-		"-J", "size=128", "-E", "lazy_itable_init=0,lazy_journal_init=0,nodiscard", plain, "512M")
-	source, err := os.Open(plain)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer source.Close()
-	file, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer file.Close()
-	compressed := gzip.NewWriter(file)
-	if _, err := io.Copy(compressed, source); err != nil {
-		t.Fatal(err)
-	}
-	if err := compressed.Close(); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // TestWriteFilesystem has e2fsck check the filesystem with its new UUID and hash seed.
 func TestWriteFilesystem(t *testing.T) {
 	directory := t.TempDir()
 	previous := varTemplate
 	t.Cleanup(func() { varTemplate = previous })
 	varTemplate = filepath.Join(directory, "var.ext4.gz")
-	makeVarTemplate(t, varTemplate)
+	if _, err := exec.LookPath("mke2fs"); err != nil {
+		t.Skip("mke2fs is absent")
+	}
+	if err := writeVarTemplate([]string{"-output", varTemplate}); err != nil {
+		t.Fatal(err)
+	}
 	var identities []string
 	for _, name := range []string{"first", "second"} {
 		volume := filepath.Join(directory, name)

@@ -8,10 +8,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
-	"strings"
 )
 
 // sealedPCRs are the registers that the sealed key holds by value: the Secure Boot state and certificate, and
@@ -21,11 +19,6 @@ var sealedPCRs = []int{7, 12}
 // sealedKeyHandle is the persistent handle of /var's volume key. The TPM holds the key, apart from the disk, and
 // releases it only under the sealed object's policy.
 const sealedKeyHandle = 0x81000100
-
-const (
-	volumeCipher  = "aes-xts-plain64"
-	volumeKeySize = 64
-)
 
 // loadPCRKey loads the PCR key's public half from the verity-protected image.
 func loadPCRKey(connection tpm) (uint32, []byte, error) {
@@ -104,38 +97,15 @@ func unsealKey(connection tpm, release uint64, policy pcrPolicy) ([]byte, error)
 	return connection.unseal(sealedKeyHandle, session)
 }
 
-// cryptsetup runs cryptsetup with the volume key on the pipes it reads as /proc/self/fd/3 and 4. luksFormat
-// reads the key twice, as the volume key and as the keyslot's passphrase, and a pipe gives its bytes once.
-func cryptsetup(key []byte, arguments ...string) error {
-	command := exec.Command("cryptsetup", append([]string{"--batch-mode", "--volume-key-file=/proc/self/fd/3"}, arguments...)...)
-	for range 2 {
-		reader, writer, err := os.Pipe()
-		if err != nil {
-			return err
-		}
-		defer reader.Close()
-		// The key is smaller than a pipe's buffer, so the write ends before cryptsetup reads.
-		_, err = writer.Write(key)
-		if err := errors.Join(err, writer.Close()); err != nil {
-			return err
-		}
-		command.ExtraFiles = append(command.ExtraFiles, reader)
-	}
-	if report, err := command.CombinedOutput(); err != nil {
-		return fmt.Errorf("cryptsetup failed: %w: %s", err, report)
-	}
-	return nil
-}
-
 // varPartition returns the disk's var partition, which the first boot adds in the space that the disk image
 // leaves free on the VM's volume. It reads the partition table, because the kernel learns a partition's name
 // only when it scans the disk at boot.
-func varPartition(disk string) (partition, error) {
+func varPartition(disk string) (partition, uint64, error) {
 	diskPath := "/dev/" + disk
 	for attempt := 0; ; attempt++ {
 		table, err := readPartitionTable(diskPath)
 		if err != nil {
-			return partition{}, err
+			return partition{}, 0, err
 		}
 		var found []tablePartition
 		for _, listed := range table.Partitions {
@@ -145,14 +115,15 @@ func varPartition(disk string) (partition, error) {
 		}
 		switch {
 		case len(found) == 1:
-			return listedPartition(disk, table, found[0])
+			listed, err := listedPartition(disk, table, found[0])
+			return listed, uint64(found[0].Size * table.SectorSize / 512), err
 		case len(found) > 1:
-			return partition{}, fmt.Errorf("%s holds more than one partition named var", diskPath)
+			return partition{}, 0, fmt.Errorf("%s holds more than one partition named var", diskPath)
 		case attempt > 0:
-			return partition{}, fmt.Errorf("%s lacks the var partition that it was given", diskPath)
+			return partition{}, 0, fmt.Errorf("%s lacks the var partition that it was given", diskPath)
 		}
 		if err := appendPartition(diskPath, "var", varPartitionType); err != nil {
-			return partition{}, err
+			return partition{}, 0, err
 		}
 	}
 }
@@ -181,7 +152,7 @@ func listedPartition(disk string, table partitionTable, wanted tablePartition) (
 
 // createVar makes an empty encrypted /var under a new key and seals the key. Every earlier content of the
 // partition is lost, so a boot that stops before the seal starts over.
-func createVar(connection tpm, disk string, release uint64) error {
+func createVar(connection tpm, directory, disk string, release uint64) error {
 	if err := connection.defineCounter(); err != nil {
 		return err
 	}
@@ -192,37 +163,24 @@ func createVar(connection tpm, disk string, release uint64) error {
 	if count > release {
 		return fmt.Errorf("the release counter %d is past this release %d", count, release)
 	}
-	volume, err := varPartition(disk)
+	volume, sectors, err := varPartition(disk)
 	if err != nil {
 		return err
 	}
 	key := make([]byte, volumeKeySize)
 	rand.Read(key)
-	// The volume key is random, so one iteration of the keyslot's key derivation is enough.
-	if err := cryptsetup(key, "--type=luks2", "--cipher="+volumeCipher, fmt.Sprintf("--key-size=%d", 8*volumeKeySize),
-		"--pbkdf=pbkdf2", "--pbkdf-force-iterations=1000", "--key-file=/proc/self/fd/4", "luksFormat", volume.devicePath); err != nil {
+	if err := mapCrypt(varMapping, volume.deviceNumber, sectors, key); err != nil {
 		return err
 	}
-	if err := cryptsetup(key, "open", volume.devicePath, "var"); err != nil {
-		return err
+	const device = "/dev/mapper/" + varMapping
+	err = writeFilesystem(device)
+	if err == nil {
+		err = growFilesystem(device, filepath.Join(directory, "var"))
 	}
-	if _, err := run(nil, "mkfs.ext4", "-q", "-E", "nodiscard", "/dev/mapper/var"); err != nil {
-		return err
-	}
-	if _, err := run(nil, "cryptsetup", "close", "var"); err != nil {
+	if err := errors.Join(err, removeMapping(varMapping)); err != nil {
 		return err
 	}
 	return sealKey(connection, key)
-}
-
-// checkCipher fails unless the active mapping is one crypt target with the cipher. The LUKS2 header on the disk
-// names the cipher, and its writer could name one that stores plaintext.
-func checkCipher(table string) error {
-	fields := strings.Fields(table)
-	if strings.Count(strings.TrimSpace(table), "\n") != 0 || len(fields) < 4 || fields[2] != "crypt" || fields[3] != volumeCipher {
-		return fmt.Errorf("the var mapping must be one %s target: %q", volumeCipher, table)
-	}
-	return nil
 }
 
 // unlockVar maps /var as /dev/mapper/var, which the first boot creates.
@@ -272,14 +230,14 @@ func unlockVar(arguments []string) (failure error) {
 		return err
 	}
 	if !sealed {
-		if err := createVar(connection, slot.diskName, booted.release); err != nil {
+		if err := createVar(connection, directory, slot.diskName, booted.release); err != nil {
 			return err
 		}
 	}
 	if err := connection.lockHierarchy(tpmOwner); err != nil {
 		return err
 	}
-	volume, err := varPartition(slot.diskName)
+	volume, sectors, err := varPartition(slot.diskName)
 	if err != nil {
 		return err
 	}
@@ -292,16 +250,5 @@ func unlockVar(arguments []string) (failure error) {
 	if err != nil {
 		return err
 	}
-	if err := cryptsetup(key, "open", volume.devicePath, "var"); err != nil {
-		return err
-	}
-	table, err := run(nil, "dmsetup", "table", "var")
-	if err == nil {
-		err = checkCipher(string(table))
-	}
-	if err != nil {
-		_, closeError := run(nil, "cryptsetup", "close", "var")
-		return errors.Join(err, closeError)
-	}
-	return nil
+	return mapCrypt(varMapping, volume.deviceNumber, sectors, key)
 }

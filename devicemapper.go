@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
+	"runtime"
 	"syscall"
 	"unsafe"
 )
@@ -65,11 +66,48 @@ func mapVerity(name, deviceNumber string, values verity, panicOnCorruption bool)
 	if panicOnCorruption {
 		table += " 1 panic_on_corruption"
 	}
+	return mapDevice(name, &dmTarget{"verity", table, values.DataBlocks * (blockSize / 512)}, 1) // DM_READONLY_FLAG
+}
+
+// The partition holds ciphertext under the cipher, key size, and sector size that the signed code chooses.
+const (
+	volumeCipher     = "aes-xts-plain64"
+	volumeKeySize    = 64
+	volumeSectorSize = 4096
+)
+
+// varMapping names the device-mapper device of /var.
+const varMapping = "var"
+
+// mapCrypt creates /dev/mapper/name, which encrypts the partition numbered deviceNumber under the key. The
+// kernel takes the key from this thread's keyring as a logon key, which only the kernel reads.
+func mapCrypt(name, deviceNumber string, sectors uint64, key []byte) error {
+	// The kernel searches the keyrings of the thread that loads the table.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	description := "erofs-verity-image:" + name
+	const threadKeyring = ^uintptr(0) // KEY_SPEC_THREAD_KEYRING, which is -1
+	// add_key takes each string with its terminating NUL.
+	logon, described := []byte("logon\x00"), []byte(description+"\x00")
+	// add_key is 217 on arm64, the VM's one architecture.
+	serial, _, errno := syscall.Syscall6(217, uintptr(unsafe.Pointer(&logon[0])), uintptr(unsafe.Pointer(&described[0])),
+		uintptr(unsafe.Pointer(&key[0])), uintptr(len(key)), threadKeyring, 0)
+	if errno != 0 {
+		return fmt.Errorf("the kernel refused the volume key: %w", errno)
+	}
+	// keyctl is 219, and 9 is KEYCTL_UNLINK. The mapping keeps its own copy of the key.
+	defer syscall.Syscall(219, 9, serial, threadKeyring)
+	table := fmt.Sprintf("%s :%d:logon:%s 0 %s 0 1 sector_size:%d", volumeCipher, len(key), description, deviceNumber, volumeSectorSize)
+	return mapDevice(name, &dmTarget{"crypt", table, sectors &^ (volumeSectorSize/512 - 1)}, 0)
+}
+
+// mapDevice creates /dev/mapper/name with the one target.
+func mapDevice(name string, target *dmTarget, flags uint32) error {
 	create := dmRequest(name, nil, 0)
 	if err := dmIoctl(3, create); err != nil { // DM_DEV_CREATE
 		return err
 	}
-	err := dmIoctl(9, dmRequest(name, &dmTarget{"verity", table, values.DataBlocks * (blockSize / 512)}, 1)) // DM_TABLE_LOAD, DM_READONLY_FLAG
+	err := dmIoctl(9, dmRequest(name, target, flags)) // DM_TABLE_LOAD
 	if err == nil {
 		// A suspend request with a clear suspend flag resumes the device, which activates the loaded table.
 		err = dmIoctl(6, dmRequest(name, nil, 0)) // DM_DEV_SUSPEND

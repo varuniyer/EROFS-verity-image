@@ -53,23 +53,27 @@ if [ -d /tmp/esp/EFI/attack ]; then
     exit
 fi
 umount /tmp/esp
-if ! erofs-verity-image unlock-var; then
+# The commands call no other program, so they run without a search path.
+erofs_verity_image() { PATH=/nonexistent /usr/bin/erofs-verity-image "$@"; }
+if ! erofs_verity_image unlock-var; then
     say "VAR LOCKED"
     finish
 fi
 mount /dev/mapper/var /var && say "VAR UNLOCKED"
+[ "$(stat -f -c %b /var)" -gt $(($(blockdev --getsize64 /dev/mapper/var) / 4096 * 9 / 10)) ] && say "var blocks match the partition"
+say "var table $(dmsetup table var | cut -d' ' -f4,5)"
 say "history: $(cat /var/history 2>/dev/null | tr '\n' ' ')"
 grep -o 'erofs-verity-image.release=[0-9]*' /proc/cmdline >> /var/history
 sync
-erofs-verity-image unlock-var 2>/dev/null && say "SECOND UNLOCK ALLOWED" || say "second unlock refused"
+erofs_verity_image unlock-var 2>/dev/null && say "SECOND UNLOCK ALLOWED" || say "second unlock refused"
 tpm2_evictcontrol -C o -c 0x81000100 >/dev/null 2>&1 && say "KEY REMOVED" || say "key removal refused"
 tpm2_nvundefine -C o 0x1800000 >/dev/null 2>&1 && say "COUNTER REMOVED" || say "counter removal refused"
 tpm2_clear -c lockout >/dev/null 2>&1 && say "TPM CLEARED" || say "clear by lockout refused"
 tpm2_clear -c platform >/dev/null 2>&1 && say "TPM CLEARED BY PLATFORM" || say "clear by platform refused"
-erofs-verity-image boot-check -timeout 40s
+erofs_verity_image boot-check -timeout 40s
 say "boot-check exit $?"
 say "counter $(tpm2_nvread -C 0x1800000 -s 8 0x1800000 | od -An -t x1 | tr -d ' ')"
-erofs-verity-image update
+erofs_verity_image update
 say "update exit $?"
 ls /run/erofs-verity-image/esp 2>/dev/null
 finish

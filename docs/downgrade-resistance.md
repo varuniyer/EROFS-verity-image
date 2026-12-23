@@ -27,7 +27,7 @@ The first boot gives the lockout and owner hierarchies random passwords and disc
 
 ## /var
 
-`/var` is LUKS2 under a random 512-bit volume key. `unlock-var` opens it with that key alone, so a volume under any other key fails to open, and it accepts only a mapping whose cipher is `aes-xts-plain64`, because the cipher's name comes from the disk. The first boot seals the key last, so a boot that stops earlier formats the partition again.
+`/var` is a dm-crypt volume under a random 512-bit key. The cipher, `aes-xts-plain64` with 4096-byte sectors, stands in the signed code alone, because the disk holds only ciphertext. A volume under any other key decrypts to unreadable bytes, so its mount fails. The first boot writes the empty filesystem with a random UUID and directory hash seed, and seals the key last, so a boot that stops earlier makes the volume again.
 
 ## Scope
 

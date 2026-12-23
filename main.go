@@ -18,6 +18,7 @@ var commands = []struct {
 	name    string
 	handler func(arguments []string) error
 }{
+	{"var-template", writeVarTemplate},
 	{"make-image", makeImage},
 	{"initramfs", makeInitramfs},
 	{"kernel-config", makeKernelConfig},

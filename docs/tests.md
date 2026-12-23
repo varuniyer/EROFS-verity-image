@@ -2,7 +2,7 @@
 
 ## Go Tests
 
-`go test ./...` installs releases from a bucket in memory into a directory and a file, checks every refusal of the updater, and reads from a stand-in for IMDS and S3, which includes a redirect, an answer longer than its range, and an untrusted TLS certificate. A further test signs the request of AWS's SigV4 example. It also covers the command line's parser, the module order, and the check of `/var`'s cipher.
+`go test ./...` installs releases from a bucket in memory into a directory and a file, checks every refusal of the updater, and reads from a stand-in for IMDS and S3, which includes a redirect, an answer longer than its range, and an untrusted TLS certificate. A further test signs the request of AWS's SigV4 example. It also covers the command line's parser and the module order. Where `swtpm`, `sfdisk`, and `mke2fs` are installed, further tests seal a key and are refused it, check an added partition, and check the filesystem that the first boot writes.
 
 ## VM Test
 
