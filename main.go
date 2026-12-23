@@ -24,6 +24,7 @@ var commands = []struct {
 	{"uki", makeUKI},
 	{"manifest", writeManifest},
 	{"latest", writeLatest},
+	{"unlock-var", unlockVar},
 	{"boot-check", checkBoot},
 	{"update", update},
 }

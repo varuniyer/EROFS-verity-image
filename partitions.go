@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,4 +43,25 @@ func listPartitions() ([]partition, error) {
 			deviceNumber: values["MAJOR"] + ":" + values["MINOR"], diskName: filepath.Base(filepath.Dir(directory))})
 	}
 	return partitions, nil
+}
+
+// partitionTable is what sfdisk reads from a disk's partition table.
+type partitionTable struct {
+	SectorSize int64
+	Partitions []struct {
+		Node, Name string
+		Start      int64
+	}
+}
+
+func readPartitionTable(diskPath string) (partitionTable, error) {
+	listing, err := run(nil, "sfdisk", "--json", diskPath)
+	if err != nil {
+		return partitionTable{}, err
+	}
+	var listed struct {
+		Table partitionTable `json:"partitiontable"`
+	}
+	err = json.Unmarshal(listing, &listed)
+	return listed.Table, err
 }

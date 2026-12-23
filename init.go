@@ -14,9 +14,11 @@ import (
 )
 
 // runtimeDirectory holds what the initramfs hands to the real root, the files of the UKI's PCR policy among
-// them, which systemd-stub places in /.extra of the initramfs.
+// them, which systemd-stub places in /.extra of the initramfs under these names.
 const (
 	runtimeDirectory = "/run/image-update"
+	pcrSignatureFile = "tpm2-pcr-signature.json"
+	pcrPublicKeyFile = "tpm2-pcr-public-key.pem"
 )
 
 // initialize is the initramfs's init. It returns only by executing the real root's init, and a failure
@@ -94,7 +96,7 @@ func switchRoot() error {
 	if err := os.MkdirAll(runtimeDirectory, 0o700); err != nil {
 		return err
 	}
-	for _, name := range []string{"tpm2-pcr-signature.json", "tpm2-pcr-public-key.pem"} {
+	for _, name := range []string{pcrSignatureFile, pcrPublicKeyFile} {
 		content, err := os.ReadFile("/.extra/" + name)
 		if err != nil {
 			return err
