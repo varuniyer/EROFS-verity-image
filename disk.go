@@ -20,7 +20,9 @@ func writeDisk(arguments []string) (failure error) {
 	espMebibytes := flags.Int64("esp-mebibytes", 1024, "The value is the ESP's size.")
 	slotMebibytes := flags.Int64("slot-mebibytes", 4096, "The value is each root slot's size.")
 	outputFile := flags.String("output", "", "The value is the disk file or volume to write.")
-	if err := parseFlags(flags, arguments); err != nil {
+	var signedPolicyFile *string
+	optionalFlag(flags, &signedPolicyFile, "signed-pcr-policy", "The value is the file from signed-pcr-policy.")
+	if err := parseFlags(flags, arguments, "signed-pcr-policy"); err != nil {
 		return err
 	}
 	status, err := os.Stat(*image)
@@ -66,11 +68,19 @@ func writeDisk(arguments []string) (failure error) {
 	if _, err := run(nil, "mkfs.fat", "-C", "-F", "32", "-n", "ESP", esp, fmt.Sprint(*espMebibytes*1024)); err != nil {
 		return err
 	}
-	for _, step := range [][]string{
+	steps := [][]string{
 		{"mmd", "-i", esp, "::/EFI", "::/EFI/BOOT", "::/" + imageDirectory},
 		{"mcopy", "-i", esp, *uki, "::/" + defaultBootFile},
 		{"mcopy", "-i", esp, *uki, "::/" + ukiFile(slotNames[0])},
-	} {
+	}
+	if signedPolicyFile != nil {
+		policy, err := readPCRPolicy(*signedPolicyFile)
+		if err != nil {
+			return err
+		}
+		steps = append(steps, []string{"mcopy", "-i", esp, *signedPolicyFile, "::/" + signedPCRPolicyPath(policy.Release)})
+	}
+	for _, step := range steps {
 		if _, err := run(nil, step[0], step[1:]...); err != nil {
 			return err
 		}

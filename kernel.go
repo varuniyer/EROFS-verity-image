@@ -93,6 +93,16 @@ type pcrPolicy struct {
 	Signature []byte   `json:"signature,omitempty"`
 }
 
+func readPCRPolicy(file string) (pcrPolicy, error) {
+	var policy pcrPolicy
+	encoded, err := os.ReadFile(file)
+	if err != nil {
+		return policy, err
+	}
+	err = json.Unmarshal(encoded, &policy)
+	return policy, err
+}
+
 func (s pcrPolicy) write(file string) error {
 	encoded, err := json.Marshal(s)
 	if err != nil {
@@ -222,12 +232,8 @@ func makeSignedPCRPolicy(arguments []string) error {
 	if err := parseFlags(flags, arguments); err != nil {
 		return err
 	}
-	encoded, err := os.ReadFile(*policyFile)
+	policy, err := readPCRPolicy(*policyFile)
 	if err != nil {
-		return err
-	}
-	var policy pcrPolicy
-	if err := json.Unmarshal(encoded, &policy); err != nil {
 		return err
 	}
 	if policy.Signature, err = readBase64(*signatureFile); err != nil {

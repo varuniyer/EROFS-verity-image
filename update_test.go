@@ -54,7 +54,8 @@ func release(t *testing.T, bucket memory, key *ecdsa.PrivateKey, number uint64, 
 		}
 		return path
 	}
-	if err := writeManifest([]string{"-release", fmt.Sprint(number), "-image", file("image", image), "-uki", file("uki", uki), "-output", file("manifest", nil)}); err != nil {
+	policy := []byte("policy of " + string(uki))
+	if err := writeManifest([]string{"-release", fmt.Sprint(number), "-image", file("image", image), "-uki", file("uki", uki), "-signed-pcr-policy", file("signed-pcr-policy", policy), "-output", file("manifest", nil)}); err != nil {
 		t.Fatal(err)
 	}
 	signed, err := os.ReadFile(file("manifest", nil))
@@ -78,6 +79,7 @@ func release(t *testing.T, bucket memory, key *ecdsa.PrivateKey, number uint64, 
 		t.Fatal(err)
 	}
 	bucket[objectName(number, "image")], bucket[objectName(number, "uki")] = image, uki
+	bucket[objectName(number, "signed-pcr-policy")] = policy
 }
 
 // newInstallation is a VM that runs release 5 from root-b. passed puts root-b's entry first in BootOrder, and
@@ -96,7 +98,7 @@ func newInstallation(t *testing.T, passed bool, other *slotEntry) installation {
 	vm := installation{running: 5, runningSlot: "root-b", unusedSlot: "root-a", unusedSlotDevice: slot, esp: directory,
 		espLocation: espLocation{partitionNumber: 1, start: 2048, size: 4096, guid: "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"},
 		variables:   efiVariables(filepath.Join(directory, "variables"))}
-	files := map[string]string{ukiFile("root-b"): "uki 5", defaultBootFile: "uki 4"}
+	files := map[string]string{ukiFile("root-b"): "uki 5", defaultBootFile: "uki 4", signedPCRPolicyPath(5): "policy 5"}
 	order := []uint16{3}
 	if err := vm.writeEntry("root-b", slotEntry{release: 5}); err != nil {
 		t.Fatal(err)
@@ -106,6 +108,7 @@ func newInstallation(t *testing.T, passed bool, other *slotEntry) installation {
 			t.Fatal(err)
 		}
 		files[ukiFile("root-a")] = "other uki"
+		files[signedPCRPolicyPath(other.release)] = "other policy"
 	}
 	if passed {
 		order = []uint16{0xA001, 0xA000, 3}
@@ -173,24 +176,26 @@ func TestInstall(t *testing.T) {
 		after   *slotEntry
 		uki     string
 		written int
+		// policies lists the releases whose signed PCR policy the ESP holds afterward.
+		policies []uint64
 	}{
-		{name: "newer", other: &slotEntry{release: 4}, release: 6, reboot: true, order: []uint16{0xA001, 3}, next: trialNext, after: &slotEntry{6, 2}, uki: "uki", written: len(image)},
-		{name: "older", release: 4, order: []uint16{0xA001, 0xA000, 3}},
-		{name: "same", release: 5, order: []uint16{0xA001, 0xA000, 3}},
-		{name: "running on trial", running: true, other: &slotEntry{release: 4}, release: 6, order: []uint16{0xA000, 3}, after: &slotEntry{release: 4}, uki: "other uki"},
-		{name: "failed every boot", other: &slotEntry{release: 6}, release: 6, order: []uint16{0xA001, 0xA000, 3}, after: &slotEntry{release: 6}, uki: "other uki"},
-		{name: "back after a failed try", other: &slotEntry{6, 2}, release: 6, reboot: true, order: []uint16{0xA001, 0xA000, 3}, next: trialNext, after: &slotEntry{6, 1}, uki: "other uki"},
-		{name: "after a failed release", other: &slotEntry{release: 6}, release: 7, reboot: true, order: []uint16{0xA001, 3}, next: trialNext, after: &slotEntry{7, 2}, uki: "uki", written: len(image)},
-		{name: "another key", other: &slotEntry{release: 4}, release: 6, alter: func(m memory) {
+		{name: "newer", other: &slotEntry{release: 4}, release: 6, reboot: true, order: []uint16{0xA001, 3}, next: trialNext, after: &slotEntry{6, 2}, uki: "uki", written: len(image), policies: []uint64{5, 6}},
+		{name: "older", policies: []uint64{5}, release: 4, order: []uint16{0xA001, 0xA000, 3}},
+		{name: "same", policies: []uint64{5}, release: 5, order: []uint16{0xA001, 0xA000, 3}},
+		{name: "running on trial", policies: []uint64{4, 5}, running: true, other: &slotEntry{release: 4}, release: 6, order: []uint16{0xA000, 3}, after: &slotEntry{release: 4}, uki: "other uki"},
+		{name: "failed every boot", policies: []uint64{5, 6}, other: &slotEntry{release: 6}, release: 6, order: []uint16{0xA001, 0xA000, 3}, after: &slotEntry{release: 6}, uki: "other uki"},
+		{name: "back after a failed try", policies: []uint64{5, 6}, other: &slotEntry{6, 2}, release: 6, reboot: true, order: []uint16{0xA001, 0xA000, 3}, next: trialNext, after: &slotEntry{6, 1}, uki: "other uki"},
+		{name: "after a failed release", other: &slotEntry{release: 6}, release: 7, reboot: true, order: []uint16{0xA001, 3}, next: trialNext, after: &slotEntry{7, 2}, uki: "uki", written: len(image), policies: []uint64{5, 7}},
+		{name: "another key", policies: []uint64{4, 5}, other: &slotEntry{release: 4}, release: 6, alter: func(m memory) {
 			release(t, m, other, 6, image, uki)
 		}, failure: "fails to verify", order: []uint16{0xA001, 0xA000, 3}, after: &slotEntry{release: 4}, uki: "other uki"},
-		{name: "changed manifest", release: 6, alter: func(m memory) {
+		{name: "changed manifest", policies: []uint64{5}, release: 6, alter: func(m memory) {
 			m[latestObject] = bytes.Replace(m[latestObject], []byte(`"release":6`), []byte(`"release":9`), 1)
 		}, failure: "fails to verify", order: []uint16{0xA001, 0xA000, 3}},
-		{name: "changed second chunk", other: &slotEntry{release: 4}, release: 6, alter: func(m memory) {
+		{name: "changed second chunk", policies: []uint64{5}, other: &slotEntry{release: 4}, release: 6, alter: func(m memory) {
 			m[objectName(6, "image")] = append(bytes.Clone(image[:len(image)-1]), 'X')
 		}, failure: "a chunk 1 whose hash differs", order: []uint16{0xA001, 3}, written: chunkSize},
-		{name: "changed UKI", release: 6, alter: func(m memory) {
+		{name: "changed UKI", policies: []uint64{5}, release: 6, alter: func(m memory) {
 			m[objectName(6, "uki")] = []byte("UKI")
 		}, failure: "a chunk 0 whose hash differs", order: []uint16{0xA001, 3}, written: len(image)},
 	} {
@@ -217,6 +222,11 @@ func TestInstall(t *testing.T) {
 			}
 			if got := fileContent(t, vm, ukiFile("root-a")); got != test.uki {
 				t.Errorf("root-a's UKI %q, want %q", got, test.uki)
+			}
+			for number := uint64(4); number <= 7; number++ {
+				if got := fileContent(t, vm, signedPCRPolicyPath(number)) != ""; got != slices.Contains(test.policies, number) {
+					t.Errorf("release %d's signed PCR policy is present: %v", number, got)
+				}
 			}
 			slot, err := os.ReadFile(vm.unusedSlotDevice)
 			if err != nil {

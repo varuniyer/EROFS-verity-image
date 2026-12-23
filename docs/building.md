@@ -24,7 +24,7 @@ erofs-verity-image uki "${inputs[@]}" -pcr11-policy policy.json -signature pcr.s
 erofs-verity-image kernel-config -cmdline cmdline -verity verity.json -release "$release" -initramfs initramfs.cpio.gz -output kernel.config
 ```
 
-`pcr-policy` takes such a kernel after its Secure Boot signing. It reads the kernel's config from the signed file and refuses a kernel that takes a command line, parameter, initramfs, or ACPI table from outside it. The policy that the PCR key signs holds PCR 4, which the firmware extends with the kernel's Authenticode hash before the kernel runs, after 0 to 7 failed boot options, and bounds the release counter. `unlock-var` and the disk take a UKI's policy alone.
+`pcr-policy` takes such a kernel after its Secure Boot signing. It reads the kernel's config from the signed file and refuses a kernel that takes a command line, parameter, initramfs, or ACPI table from outside it. The policy that the PCR key signs holds PCR 4, which the firmware extends with the kernel's Authenticode hash before the kernel runs, after 0 to 7 failed boot options, and bounds the release counter. `manifest` and `disk` take the result as `-signed-pcr-policy`, which is optional, and the bucket holds it as `releases/$release/signed-pcr-policy`. `unlock-var` takes a UKI's policy alone.
 
 ```
 erofs-verity-image pcr-policy -kernel kernel -pcr-policy kernel-policy.json -approved-policy kernel-approved

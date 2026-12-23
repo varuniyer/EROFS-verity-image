@@ -16,7 +16,8 @@ import (
 )
 
 const (
-	// imageDirectory holds each slot's UKI on the ESP, in a file named after the slot.
+	// imageDirectory holds on the ESP each slot's UKI, in a file named after the slot, and each release's signed
+	// PCR policy, in a file named after the release.
 	imageDirectory = "EFI/erofs-verity-image"
 	// defaultBootFile is the file that the firmware starts when no boot entry starts one.
 	defaultBootFile = "EFI/BOOT/BOOTAA64.EFI"
@@ -24,7 +25,13 @@ const (
 
 func ukiFile(slot string) string { return imageDirectory + "/" + slot + ".efi" }
 
-// partialFile receives a UKI before its rename, so a stopped write leaves every UKI whole.
+const signedPCRPolicySuffix = ".signed-pcr-policy.json"
+
+func signedPCRPolicyPath(release uint64) string {
+	return fmt.Sprintf("%s/release-%d%s", imageDirectory, release, signedPCRPolicySuffix)
+}
+
+// partialFile receives a file before its rename, so a stopped write leaves every file whole.
 func partialFile(esp string) string { return filepath.Join(esp, imageDirectory, "download") }
 
 // fetcher reads a range of an object of the release bucket.
@@ -213,16 +220,38 @@ func (i installation) install(source fetcher, key *ecdsa.PublicKey) (bool, error
 	if err := os.Remove(uki); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, err
 	}
+	// The running release's signed PCR policy stays, and the unused slot's goes with its UKI.
+	signedPolicies, err := filepath.Glob(filepath.Join(i.esp, imageDirectory, "release-*"+signedPCRPolicySuffix))
+	if err != nil {
+		return false, err
+	}
+	for _, stored := range signedPolicies {
+		if stored != filepath.Join(i.esp, signedPCRPolicyPath(i.running)) {
+			if err := os.Remove(stored); err != nil {
+				return false, err
+			}
+		}
+	}
 	syscall.Sync()
 	if err := writeFile(source, objectName(newest.Release, "image"), newest.Image, i.unusedSlotDevice, 0); err != nil {
 		return false, err
 	}
-	partial := partialFile(i.esp)
-	if err := writeFile(source, objectName(newest.Release, "uki"), newest.UKI, partial, os.O_CREATE|os.O_TRUNC); err != nil {
-		return false, errors.Join(err, os.Remove(partial))
+	type download struct {
+		object, target string
+		file           releaseFile
 	}
-	if err := os.Rename(partial, uki); err != nil {
-		return false, err
+	downloads := []download{{"uki", uki, newest.UKI}}
+	if newest.SignedPCRPolicy != nil {
+		downloads = append(downloads, download{"signed-pcr-policy", filepath.Join(i.esp, signedPCRPolicyPath(newest.Release)), *newest.SignedPCRPolicy})
+	}
+	for _, each := range downloads {
+		partial := partialFile(i.esp)
+		if err := writeFile(source, objectName(newest.Release, each.object), each.file, partial, os.O_CREATE|os.O_TRUNC); err != nil {
+			return false, errors.Join(err, os.Remove(partial))
+		}
+		if err := os.Rename(partial, each.target); err != nil {
+			return false, err
+		}
 	}
 	syscall.Sync()
 	log.Printf("the update installed release %d", newest.Release)

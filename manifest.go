@@ -29,9 +29,10 @@ type releaseFile struct {
 
 // manifest describes a release.
 type manifest struct {
-	Release uint64      `json:"release"`
-	Image   releaseFile `json:"image"`
-	UKI     releaseFile `json:"uki"`
+	Release         uint64       `json:"release"`
+	Image           releaseFile  `json:"image"`
+	UKI             releaseFile  `json:"uki"`
+	SignedPCRPolicy *releaseFile `json:"signed_pcr_policy,omitempty"`
 }
 
 func describe(file string) (releaseFile, error) {
@@ -73,7 +74,9 @@ func writeManifest(arguments []string) error {
 	image := flags.String("image", "", "The value is the image from make-image.")
 	uki := flags.String("uki", "", "The value is the Secure Boot signed UKI.")
 	outputFile := flags.String("output", "", "The value is the manifest to write.")
-	if err := parseFlags(flags, arguments); err != nil {
+	var signedPolicyFile *string
+	optionalFlag(flags, &signedPolicyFile, "signed-pcr-policy", "The value is the file from signed-pcr-policy.")
+	if err := parseFlags(flags, arguments, "signed-pcr-policy"); err != nil {
 		return err
 	}
 	if err := requireRelease(*release); err != nil {
@@ -86,6 +89,13 @@ func writeManifest(arguments []string) error {
 	}
 	if releaseManifest.UKI, err = describe(*uki); err != nil {
 		return err
+	}
+	if signedPolicyFile != nil {
+		described, err := describe(*signedPolicyFile)
+		if err != nil {
+			return err
+		}
+		releaseManifest.SignedPCRPolicy = &described
 	}
 	encoded, err := json.Marshal(releaseManifest)
 	if err != nil {
@@ -143,7 +153,11 @@ func verifyLatest(key *ecdsa.PublicKey, object []byte) (manifest, error) {
 	if err := decoder.Decode(&verified); err != nil {
 		return verified, err
 	}
-	for _, file := range []releaseFile{verified.Image, verified.UKI} {
+	files := []releaseFile{verified.Image, verified.UKI}
+	if verified.SignedPCRPolicy != nil {
+		files = append(files, *verified.SignedPCRPolicy)
+	}
+	for _, file := range files {
 		if file.Size <= 0 || int64(len(file.Chunks)) != (file.Size+chunkSize-1)/chunkSize {
 			return verified, errors.New("the manifest's chunks must cover its size")
 		}
