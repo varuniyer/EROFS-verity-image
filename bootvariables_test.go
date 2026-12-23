@@ -12,7 +12,7 @@ func TestLoadOption(t *testing.T) {
 	// The expected bytes are the UEFI specification's layout, written out field by field. The GUID is the ESP
 	// partition type's, whose stored form the specification gives.
 	option, err := slotEntry{release: 7, triesLeft: 2}.loadOption(
-		espLocation{partitionNumber: 1, start: 2048, size: 4096, guid: "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"}, "EFI/a")
+		espLocation{number: 1, start: 2048, size: 4096, guid: "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"}, "EFI/a")
 	if err != nil {
 		t.Fatal(err)
 	}

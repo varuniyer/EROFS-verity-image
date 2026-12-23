@@ -21,7 +21,7 @@ The keys `endpoint` and `metadata` replace the bucket's and IMDS's addresses, wh
 ## What the VM Needs
 
 - The kernel takes `dm_mod`, `dm_crypt`, `vfat`, `nls_cp437`, `nls_ascii`, `efivarfs`, and the filesystem of `/var` from the deployment's own module loading, and `nvme`, `dm-verity`, `erofs`, and `overlay` from the initramfs.
-- The commands run `tpm2-tools`, `cryptsetup`, `dmsetup`, `mkfs.ext4`, `sfdisk`, and `partx`.
+- The commands run `tpm2-tools`, `cryptsetup`, `dmsetup`, and `mkfs.ext4`.
 - The tree's `/etc/erofs-verity-image/pcr.pub` holds the PCR key's public half, and `unlock-var` reads the release's signed PCR policy from the ESP.
 - The firmware is EDK2's, or measures the same events into PCR 4 (see [Downgrade Resistance](downgrade-resistance.md)).
 - The firmware keeps non-volatile UEFI variables across reboots and honors `BootNext`. `boot-check` and `update` mount the ESP and efivarfs under `/run/erofs-verity-image`.

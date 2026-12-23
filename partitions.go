@@ -1,9 +1,10 @@
 package main
 
 import (
-	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -14,6 +15,7 @@ type partition struct {
 	devicePath   string
 	deviceNumber string
 	diskName     string
+	number       int
 }
 
 func listPartitions() ([]partition, error) {
@@ -39,29 +41,12 @@ func listPartitions() ([]partition, error) {
 		if values["DEVTYPE"] != "partition" {
 			continue
 		}
+		number, err := strconv.Atoi(values["PARTN"])
+		if err != nil {
+			return nil, fmt.Errorf("%s lacks its partition number: %w", entry.Name(), err)
+		}
 		partitions = append(partitions, partition{label: values["PARTNAME"], devicePath: "/dev/" + values["DEVNAME"],
-			deviceNumber: values["MAJOR"] + ":" + values["MINOR"], diskName: filepath.Base(filepath.Dir(directory))})
+			deviceNumber: values["MAJOR"] + ":" + values["MINOR"], diskName: filepath.Base(filepath.Dir(directory)), number: number})
 	}
 	return partitions, nil
-}
-
-// partitionTable is what sfdisk reads from a disk's partition table.
-type partitionTable struct {
-	SectorSize int64
-	Partitions []struct {
-		Node, Name, UUID string
-		Start, Size      int64
-	}
-}
-
-func readPartitionTable(diskPath string) (partitionTable, error) {
-	listing, err := run(nil, "sfdisk", "--json", diskPath)
-	if err != nil {
-		return partitionTable{}, err
-	}
-	var listed struct {
-		Table partitionTable `json:"partitiontable"`
-	}
-	err = json.Unmarshal(listing, &listed)
-	return listed.Table, err
 }

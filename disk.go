@@ -60,7 +60,7 @@ func writeDisk(arguments []string) (failure error) {
 	}
 	offsets := map[string]int64{}
 	for _, made := range listed.Partitions {
-		offsets[made.Name] = made.Start * listed.SectorSize
+		offsets[made.label] = made.Start * listed.SectorSize
 	}
 	temporary, err := os.MkdirTemp(filepath.Dir(*image), "disk")
 	if err != nil {

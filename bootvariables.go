@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -104,9 +103,9 @@ func (v efiVariables) removeFromBootOrder(number uint16) error {
 
 // espLocation is what a boot entry states about the ESP, in sectors of the disk. guid is the partition's own.
 type espLocation struct {
-	partitionNumber uint32
-	start, size     uint64
-	guid            string
+	number      uint32
+	start, size uint64
+	guid        string
 }
 
 func appendUTF16(to []byte, text string) []byte {
@@ -132,16 +131,12 @@ func (e slotEntry) description() string {
 // loadOption encodes the EFI_LOAD_OPTION that starts the file on the ESP. Its device path is a hard drive node
 // that names the partition by GUID, a file path node, and the end node.
 func (e slotEntry) loadOption(esp espLocation, file string) ([]byte, error) {
-	guid, err := hex.DecodeString(strings.ReplaceAll(esp.guid, "-", ""))
-	if err != nil || len(guid) != 16 {
-		return nil, fmt.Errorf("%q must be a GUID", esp.guid)
+	guid, err := guidBytes(esp.guid)
+	if err != nil {
+		return nil, err
 	}
-	// UEFI stores a GUID's first three fields little-endian.
-	slices.Reverse(guid[0:4])
-	slices.Reverse(guid[4:6])
-	slices.Reverse(guid[6:8])
 	devicePath := []byte{4, 1, 42, 0}
-	devicePath = binary.LittleEndian.AppendUint32(devicePath, esp.partitionNumber)
+	devicePath = binary.LittleEndian.AppendUint32(devicePath, esp.number)
 	devicePath = binary.LittleEndian.AppendUint64(devicePath, esp.start)
 	devicePath = binary.LittleEndian.AppendUint64(devicePath, esp.size)
 	// The partition table is a GPT, and the node's signature is a GUID.

@@ -299,9 +299,9 @@ func withInstallation(action func(installation) error) error {
 	if err != nil {
 		return err
 	}
-	for index, listed := range table.Partitions {
-		if listed.Node == esp.devicePath {
-			found.espLocation = espLocation{partitionNumber: uint32(index + 1), start: uint64(listed.Start), size: uint64(listed.Size), guid: listed.UUID}
+	for _, listed := range table.Partitions {
+		if listed.label == "esp" {
+			found.espLocation = espLocation{number: uint32(listed.number), start: uint64(listed.Start), size: uint64(listed.Size), guid: listed.GUID}
 		}
 	}
 	return withESP(esp, func() error {

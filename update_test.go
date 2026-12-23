@@ -96,7 +96,7 @@ func newInstallation(t *testing.T, passed bool, other *slotEntry) installation {
 		t.Fatal(err)
 	}
 	vm := installation{running: 5, runningSlot: "root-b", unusedSlot: "root-a", unusedSlotDevice: slot, esp: directory,
-		espLocation: espLocation{partitionNumber: 1, start: 2048, size: 4096, guid: "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"},
+		espLocation: espLocation{number: 1, start: 2048, size: 4096, guid: "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"},
 		variables:   efiVariables(filepath.Join(directory, "variables"))}
 	files := map[string]string{kernelFile("root-b"): "kernel 5", defaultBootFile: "kernel 4", signedPCRPolicyPath(5): "policy 5"}
 	order := []uint16{3}

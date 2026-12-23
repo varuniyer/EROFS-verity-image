@@ -180,22 +180,6 @@ func unsealKey(directory string, release uint64, policy pcrPolicy) ([]byte, erro
 	return tpm(nil, "unseal", "-c", sealedKeyHandle, "-p", "session:"+session)
 }
 
-// addPartition tells the kernel of a partition that is missing from its list. It adds that one alone, because a
-// partition that the kernel adds or updates this way loses its label, which finds the ESP and the slots.
-func addPartition(diskPath, partitionPath string, number int) error {
-	partitions, err := listPartitions()
-	if err != nil {
-		return err
-	}
-	for _, listed := range partitions {
-		if listed.devicePath == partitionPath {
-			return nil
-		}
-	}
-	_, err = run(nil, "partx", "--add", "--nr", strconv.Itoa(number), diskPath)
-	return err
-}
-
 // cryptsetup runs cryptsetup with the volume key on the pipes it reads as /proc/self/fd/3 and 4. luksFormat
 // reads the key twice, as the volume key and as the keyslot's passphrase, and a pipe gives its bytes once.
 func cryptsetup(key []byte, arguments ...string) error {
@@ -222,35 +206,51 @@ func cryptsetup(key []byte, arguments ...string) error {
 // varPartition returns the disk's var partition, which the first boot adds in the space that the disk image
 // leaves free on the VM's volume. It reads the partition table, because the kernel learns a partition's name
 // only when it scans the disk at boot.
-func varPartition(disk string) (string, error) {
+func varPartition(disk string) (partition, error) {
 	diskPath := "/dev/" + disk
 	for attempt := 0; ; attempt++ {
 		table, err := readPartitionTable(diskPath)
 		if err != nil {
-			return "", err
+			return partition{}, err
 		}
-		var found []string
-		var number int
-		for index, listed := range table.Partitions {
-			if listed.Name == "var" {
-				found, number = append(found, listed.Node), index+1
+		var found []tablePartition
+		for _, listed := range table.Partitions {
+			if listed.label == "var" {
+				found = append(found, listed)
 			}
 		}
 		switch {
 		case len(found) == 1:
-			return found[0], addPartition(diskPath, found[0], number)
+			return listedPartition(disk, table, found[0])
 		case len(found) > 1:
-			return "", fmt.Errorf("%s holds more than one partition named var", diskPath)
+			return partition{}, fmt.Errorf("%s holds more than one partition named var", diskPath)
 		case attempt > 0:
-			return "", fmt.Errorf("%s lacks the var partition that sfdisk added", diskPath)
+			return partition{}, fmt.Errorf("%s lacks the var partition that it was given", diskPath)
 		}
-		// The volume is larger than the image, so the partition table's backup moves to its end first.
-		if _, err := run(nil, "sfdisk", "--no-reread", "--force", "--relocate", "gpt-bak-std", diskPath); err != nil {
-			return "", err
+		if err := appendPartition(diskPath, "var", varPartitionType); err != nil {
+			return partition{}, err
 		}
-		// The type is the Discoverable Partitions Specification's /var partition.
-		if _, err := run([]byte("name=var, type=4d21b016-b534-45c2-a9fb-5c16e091fd2d\n"), "sfdisk", "--no-reread", "--force", "--append", diskPath); err != nil {
-			return "", err
+	}
+}
+
+// listedPartition returns the kernel's entry for the table's partition, after it adds one that is missing.
+func listedPartition(disk string, table partitionTable, wanted tablePartition) (partition, error) {
+	diskPath := "/dev/" + disk
+	for added := false; ; added = true {
+		partitions, err := listPartitions()
+		if err != nil {
+			return partition{}, err
+		}
+		for _, listed := range partitions {
+			if listed.diskName == disk && listed.number == wanted.number {
+				return listed, nil
+			}
+		}
+		if added {
+			return partition{}, fmt.Errorf("the kernel lacks partition %d of %s", wanted.number, diskPath)
+		}
+		if err := addPartition(diskPath, table, wanted); err != nil {
+			return partition{}, err
 		}
 	}
 }
@@ -276,10 +276,10 @@ func createVar(directory, disk string, release uint64) error {
 	rand.Read(key)
 	// The volume key is random, so one iteration of the keyslot's key derivation is enough.
 	if err := cryptsetup(key, "--type=luks2", "--cipher="+volumeCipher, fmt.Sprintf("--key-size=%d", 8*volumeKeySize),
-		"--pbkdf=pbkdf2", "--pbkdf-force-iterations=1000", "--key-file=/proc/self/fd/4", "luksFormat", volume); err != nil {
+		"--pbkdf=pbkdf2", "--pbkdf-force-iterations=1000", "--key-file=/proc/self/fd/4", "luksFormat", volume.devicePath); err != nil {
 		return err
 	}
-	if err := cryptsetup(key, "open", volume, "var"); err != nil {
+	if err := cryptsetup(key, "open", volume.devicePath, "var"); err != nil {
 		return err
 	}
 	if _, err := run(nil, "mkfs.ext4", "-q", "-E", "nodiscard", "/dev/mapper/var"); err != nil {
@@ -363,7 +363,7 @@ func unlockVar(arguments []string) (failure error) {
 	if err != nil {
 		return err
 	}
-	if err := cryptsetup(key, "open", volume, "var"); err != nil {
+	if err := cryptsetup(key, "open", volume.devicePath, "var"); err != nil {
 		return err
 	}
 	table, err := run(nil, "dmsetup", "table", "var")
