@@ -24,11 +24,11 @@ type verity struct {
 // UKI's command line takes.
 func makeImage(arguments []string) error {
 	flags := flag.NewFlagSet("make-image", flag.ContinueOnError)
-	root := flags.String("root", "", "tree to make the image from")
+	root := flags.String("root", "", "The value is the tree to make the image from.")
 	var fileContexts *string
-	optionalFlag(flags, &fileContexts, "file-contexts", "SELinux file_contexts that labels the tree")
-	outputFile := flags.String("output", "", "image file to write")
-	verityFile := flags.String("verity", "", "file to write the image's verity values to")
+	optionalFlag(flags, &fileContexts, "file-contexts", "The value is the SELinux file_contexts that labels the tree.")
+	outputFile := flags.String("output", "", "The value is the image file to write.")
+	verityFile := flags.String("verity", "", "The value is the file that receives the image's verity values.")
 	if err := parseFlags(flags, arguments, "file-contexts"); err != nil {
 		return err
 	}
