@@ -16,4 +16,6 @@
 - an older release and a manifest under another key are refused,
 - a changed byte in both slots stops the boot.
 
+The test also hangs a release and stops the VM from outside, after which the previous release starts. The firmware refuses an unsigned UKI and starts the previous release in the same boot. The test stands in for a firmware that ignores `BootNext` by deleting the variable, and the VM then passes over the new release after its tries. A VM whose boot variables are lost starts the default boot file and unlocks `/var`.
+
 `check.sh` runs both.

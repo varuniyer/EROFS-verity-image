@@ -5,7 +5,8 @@ set -uo pipefail
 export PATH=/usr/sbin:/usr/bin
 say() { echo "guest: $*"; }
 finish() { sync; poweroff -f; }
-[ -e /usr/lib/broken-release ] && { say "broken release, rebooting"; reboot -f; }
+[ -e /usr/lib/broken-release.marker ] && { say "broken release, rebooting"; reboot -f; }
+[ -e /usr/lib/hung-release.marker ] && { say "hung release"; exec sleep infinity; }
 mount -t tmpfs tmpfs /tmp
 modprobe -a vfat nls_cp437 nls_ascii dm_crypt dm_mod virtio_net ext4
 ip link set lo up
@@ -14,6 +15,14 @@ ip link set "$interface" up
 ip address add 10.0.2.15/24 dev "$interface"
 modprobe -a efivarfs; mount -t efivarfs efivarfs /sys/firmware/efi/efivars
 say "secure boot $(od -An -t u1 -j 4 /sys/firmware/efi/efivars/SecureBoot-* | tr -d ' ')"
+# variable prints the 2-byte words of a boot variable, or "unset".
+variable() {
+    local file=/sys/firmware/efi/efivars/$1-8be4df61-93ca-11d2-aa0d-00e098032b8c
+    if [ -e "$file" ]; then echo $(od -An -t x2 -j 4 "$file"); else echo unset; fi
+}
+say "BootCurrent $(variable BootCurrent)"
+say "BootNext $(variable BootNext)"
+say "BootOrder $(variable BootOrder)"
 grep -o 'iu.release=[0-9]*' /proc/cmdline | sed 's/^/guest: /'
 say "root is $(findmnt -no FSTYPE /) on $(dmsetup table root | cut -d' ' -f3)"
 if ! image-update unlock-var; then

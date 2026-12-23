@@ -27,12 +27,13 @@ echo '{"bucket":"releases","endpoint":"http://10.0.2.2:8000/objects","metadata":
 echo 'console=ttyAMA0 lockdown=confidentiality oops=panic panic=10 init=/usr/bin/guest-init' > cmdline
 image-update initramfs -modules "$modules" -init bin/image-update -output initramfs
 
-# build_release makes release $1 as the build would. A second argument of "broken" makes its boot fail.
+# build_release makes release $1 as the build would. A second argument of "broken" makes its boot fail, "hung"
+# makes its boot stop, and "unsigned" leaves its UKI unsigned.
 build_release() {
     local release=$1 directory=releases/$1
     mkdir "$directory"
-    rm -f "$tree"/usr/lib/broken-release
-    [ "${2-}" != broken ] || touch "$tree"/usr/lib/broken-release
+    rm -f "$tree"/usr/lib/*-release.marker
+    case ${2-} in broken | hung) touch "$tree/usr/lib/$2-release.marker" ;; esac
     echo "$release" > "$tree"/usr/lib/release
     image-update make-image -root "$tree" -output "$directory/image" -verity "$directory/verity.json"
     local inputs=(-kernel "$modules/vmlinuz" -initramfs initramfs -cmdline cmdline -verity "$directory/verity.json"
@@ -40,7 +41,7 @@ build_release() {
     image-update uki-policy "${inputs[@]}" -pcr11-policy "$directory/policy.json" -approved-policy "$directory/approved"
     openssl dgst -sha256 -sign keys/pcr.key "$directory/approved" | base64 -w0 > "$directory/pcr.signature"
     image-update uki "${inputs[@]}" -pcr11-policy "$directory/policy.json" -signature "$directory/pcr.signature" -output "$directory/uki.unsigned"
-    secureboot_sign "$directory/uki.unsigned" "$directory/uki"
+    if [ "${2-}" = unsigned ]; then cp "$directory/uki.unsigned" "$directory/uki"; else secureboot_sign "$directory/uki.unsigned" "$directory/uki"; fi
     image-update manifest -release "$release" -image "$directory/image" -uki "$directory/uki" -output "$directory/manifest"
     openssl dgst -sha256 -sign keys/image.key "$directory/manifest" | base64 -w0 > "$directory/manifest.signature"
     image-update latest -manifest "$directory/manifest" -signature "$directory/manifest.signature" -public-key keys/image.pub -output "$directory/latest"
@@ -63,12 +64,13 @@ virt-fw-vars --input /usr/share/edk2/aarch64/vars.secboot.json --output-json var
 
 fakeaws 0.0.0.0:8000 bucket 2> logs/fakeaws &
 boots=0
-# boot runs the VM once, until it powers off or reboots, and keeps the console's text.
+# boot runs the VM once, until it powers off or reboots, and keeps the console's text. $1 is the number of
+# seconds after which the VM is stopped from outside, as a reboot of a hung VM would.
 boot() {
     boots=$((boots + 1))
     log=logs/boot-$boots
     swtpm socket --tpm2 --tpmstate dir=tpm --ctrl type=unixio,path=tpm.socket --terminate --daemon
-    timeout 600 qemu-system-aarch64 -machine virt -cpu cortex-a76 -accel tcg,thread=multi -smp 4 -m 2048 -nographic -no-reboot -monitor none \
+    timeout "${1:-600}" qemu-system-aarch64 -machine virt -cpu cortex-a76 -accel tcg,thread=multi -smp 4 -m 2048 -nographic -no-reboot -monitor none \
         -bios /usr/share/edk2/aarch64/QEMU_EFI.qemuvars.fd -device uefi-vars-sysbus,jsonfile=vars.json \
         -drive if=none,id=disk,format=raw,file=disk.raw -device nvme,drive=disk,serial=image-update \
         -netdev user,id=network -device virtio-net-pci,netdev=network,romfile= \
@@ -82,6 +84,13 @@ refute() { ! grep -aqF -- "$1" "$log" || { echo "FAIL: boot $boots holds: $1"; e
 
 # partition_range prints the first sector and the sector count of partition $2 of the disk file $1.
 partition_range() { sfdisk --dump "$1" | sed -nE "s/.*start= *([0-9]+), size= *([0-9]+),.*name=\"$2\".*/\1 \2/p"; }
+
+# delete_variables removes UEFI variables between boots, as a firmware that loses or ignores them would.
+delete_variables() {
+    local arguments=()
+    for name in "$@"; do arguments+=(--delete "$name"); done
+    virt-fw-vars --input vars.json --output-json vars.json "${arguments[@]}" >/dev/null
+}
 
 echo "=== First boot creates /var."
 boot
@@ -99,8 +108,12 @@ echo "=== Release 1 installs release 2, which keeps /var."
 build_release 2
 publish 2
 boot
+expect 'guest: BootCurrent a000'
 expect 'installed release 2'
 boot
+expect 'guest: BootCurrent a001'
+expect 'guest: BootNext unset'
+expect 'guest: BootOrder a000'
 expect 'guest: iu.release=2'
 expect 'guest: history: iu.release=1 iu.release=1'
 expect 'guest: counter 0000000000000002'
@@ -111,7 +124,10 @@ for name in esp root-a root-b; do
     read -r start sectors <<< "$(partition_range disk.release-1 $name)"
     dd if=disk.release-1 of=disk.raw bs=512 skip="$start" seek="$start" count="$sectors" conv=notrunc status=none
 done
+# BootOrder starts with release 2's entry, whose file is gone, so the firmware moves on to release 1's.
 boot
+expect 'guest: BootCurrent a000'
+expect 'guest: BootOrder a001 a000'
 expect 'guest: iu.release=1'
 expect 'guest: VAR LOCKED'
 refute 'guest: VAR UNLOCKED'
@@ -153,6 +169,49 @@ openssl ecparam -name prime256v1 -genkey -noout -out keys/other.key
 { openssl dgst -sha256 -sign keys/other.key releases/5/manifest | base64 -w0; echo; cat releases/5/manifest; } > bucket/objects/latest
 boot
 expect "the manifest's signature fails to verify"
+
+echo "=== Release 6 hangs, and a reboot from outside falls back to release 4."
+build_release 6 hung
+publish 6
+boot
+expect 'installed release 6'
+boot 150
+expect 'guest: hung release'
+boot
+expect 'guest: iu.release=4'
+expect 'guest: BootNext unset'
+expect 'guest: VAR UNLOCKED'
+
+echo "=== A firmware that ignores BootNext keeps release 4, which passes over release 6 after its tries."
+for _ in 1 2; do
+    delete_variables BootNext
+    boot
+    expect 'guest: iu.release=4'
+done
+expect 'release 6 failed every boot'
+
+echo "=== The firmware refuses release 7's unsigned UKI and starts release 4 in the same boot."
+build_release 7 unsigned
+publish 7
+boot
+expect 'installed release 7'
+boot
+expect 'guest: BootCurrent a000'
+expect 'guest: BootNext unset'
+expect 'guest: iu.release=4'
+expect 'guest: VAR UNLOCKED'
+
+echo "=== A VM whose boot variables are lost starts the default boot file, the last release that passed."
+publish 4
+delete_variables BootOrder BootNext BootA000 BootA001
+boot
+# The firmware starts an entry that it made for the disk, outside the slots' entries.
+refute 'guest: BootCurrent a00'
+expect 'guest: iu.release=4'
+expect 'guest: VAR UNLOCKED'
+expect 'release 4 passed its boot check'
+boot
+expect 'guest: BootCurrent a000'
 
 echo "=== A changed byte of the running slot fails verity."
 publish 4
