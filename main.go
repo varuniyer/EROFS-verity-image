@@ -19,6 +19,7 @@ var commands = []struct {
 	handler func(arguments []string) error
 }{
 	{"make-image", makeImage},
+	{"initramfs", makeInitramfs},
 }
 
 func main() {
