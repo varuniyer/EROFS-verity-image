@@ -24,6 +24,7 @@ The first boot gives the lockout and owner hierarchies random passwords and disc
 The policy governs the release of `/var`'s key, and Secure Boot governs which code boots:
 
 - Secure Boot admits every UKI that the Secure Boot key signed, and the bucket's access control decides which signed release the VM reads as the newest.
+- Root in the VM and a writer of the disk choose among those UKIs, through the boot variables and the ESP.
 - The TPM releases `/var`'s key to every release whose number is at least the counter, which includes a release on trial and the release it replaces.
 - The EBS volume's access control guards the contents of `/var`, which keeps one volume key for its whole life.
 - The PCR key signs these policies alone, so a deployment takes a new PCR key.

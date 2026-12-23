@@ -26,7 +26,6 @@ cp keys/image.pub "$tree"/etc/image-update/image.pub
 echo '{"bucket":"releases","endpoint":"http://10.0.2.2:8000/objects","metadata":"http://10.0.2.2:8000"}' > "$tree"/etc/image-update/config.json
 echo 'console=ttyAMA0 lockdown=confidentiality oops=panic panic=10 init=/usr/bin/guest-init' > cmdline
 image-update initramfs -modules "$modules" -init bin/image-update -output initramfs
-secureboot_sign /usr/lib/systemd/boot/efi/systemd-bootaa64.efi systemd-boot.efi
 
 # build_release makes release $1 as the build would. A second argument of "broken" makes its boot fail.
 build_release() {
@@ -54,7 +53,7 @@ publish() {
 
 build_release 1
 publish 1
-image-update disk -image releases/1/image -uki releases/1/uki -release 1 -systemd-boot systemd-boot.efi -esp-mebibytes 256 -slot-mebibytes 2048 -output disk.raw
+image-update disk -image releases/1/image -uki releases/1/uki -esp-mebibytes 256 -slot-mebibytes 2048 -output disk.raw
 # The VM's volume is larger than the image, and the first boot adds /var in the rest.
 truncate -s 6G disk.raw
 
@@ -123,13 +122,14 @@ build_release 3 broken
 publish 3
 boot
 expect 'installed release 3'
+# The firmware starts release 2 after each failed try, and release 2's update gives release 3 the next one.
 for _ in 1 2 3; do
     boot
     expect 'broken release, rebooting'
+    boot
+    expect 'guest: iu.release=2'
+    expect 'guest: VAR UNLOCKED'
 done
-boot
-expect 'guest: iu.release=2'
-expect 'guest: VAR UNLOCKED'
 expect 'release 3 failed every boot'
 expect 'guest: counter 0000000000000002'
 

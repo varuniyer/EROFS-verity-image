@@ -2,7 +2,11 @@
 
 ## Disk
 
-The disk has a GPT with four partitions: the ESP, `root-a`, `root-b`, and `var`. A slot holds an EROFS filesystem and, after it, its dm-verity hash tree without a superblock. The build writes the first three partitions, and the first boot adds `var` in the space that the VM's volume has beyond them. The updater writes only slots and files on the ESP, and leaves the partition table as it is.
+The disk has a GPT with four partitions: the ESP, `root-a`, `root-b`, and `var`. A slot holds an EROFS filesystem and, after it, its dm-verity hash tree without a superblock. The build writes the first three partitions, and the first boot adds `var` in the space that the VM's volume has beyond them. The ESP holds each slot's UKI as `EFI/image-update/root-a.efi` or `root-b.efi`, and the firmware's default boot file, `EFI/BOOT/BOOTAA64.EFI`. The updater writes only slots, files on the ESP, and UEFI variables, and leaves the partition table as it is.
+
+## Boot Entries
+
+Each slot has one UEFI boot entry, `BootA000` for `root-a` and `BootA001` for `root-b`, which starts the slot's UKI. The entry's description records the release in the slot and the tries that the release has left. `BootOrder` lists the entries that the firmware tries at every boot. `BootNext` names one entry for the next boot alone, and the firmware deletes it before it starts that entry. `image-update` writes these variables through efivarfs.
 
 ## Command Line
 
@@ -10,7 +14,7 @@ The UKI's command line carries `iu.release=N` and `iu.verity=BLOCKS:SALT:ROOT-HA
 
 ## Boot
 
-1. The firmware starts systemd-boot under Secure Boot, and systemd-boot starts the UKI of the highest release that has tries left.
+1. The firmware starts a UKI under Secure Boot: the one that `BootNext` names, or else the first in `BootOrder` that it can load. A new VM has neither variable, so its firmware starts the default boot file.
 2. The UKI's initramfs holds the `image-update` binary as `/init` and the modules `nvme`, `dm-verity`, `erofs`, and `overlay` with their dependencies.
 3. The init maps each slot partition in turn under the command line's root hash, and keeps the one whose first block verifies. It maps that slot with `panic_on_corruption`.
 4. It mounts the root read-only, puts a tmpfs overlay over `/etc`, copies the UKI's PCR signature and public key to `/run/image-update`, mounts the API filesystems, and executes the program that `init=` names.
@@ -22,10 +26,12 @@ The init calls the kernel's device-mapper interface itself, so the initramfs hol
 
 `image-update update` reads the one object `latest`, which holds a signature and a manifest, at most 1 MiB. It verifies the ECDSA signature under `/etc/image-update/image.pub` before it parses the manifest. It then writes a release only if the release is newer than the running one and has not failed every boot:
 
-1. It removes every UKI from the ESP except the running release's.
+1. It removes the other slot's entry from `BootOrder` and `BootNext`, and deletes the entry and its UKI.
 2. It downloads the image in 4 MiB ranges into the other slot, and writes each range only after its SHA-256 matches the manifest.
-3. It downloads the UKI the same way and names it `image-N+3.efi`, which is systemd-boot's form for an entry with three tries.
-4. It reboots.
+3. It downloads the UKI the same way and names it after the slot.
+4. It writes the slot's entry, sets `BootNext` to it, and reboots.
+
+A new release that fails to pass its boot check leaves the VM in the previous release, whose next `update` sets `BootNext` to the new release again and reboots. After three tries the updater passes over the release.
 
 While the running release is itself on trial, the updater leaves both slots as they are, because the other slot is the fallback.
 
@@ -33,4 +39,14 @@ The releases lie in an S3 bucket. The VM reads them with one signed GET for each
 
 ## Boot Check and Fallback
 
-systemd-boot takes one try from an entry's name at each start. `image-update boot-check` runs once the deployment's services are up. A release on trial passes when it can read and verify `latest`, which shows that it can still receive a fix. The check then renames the entry to `image-N.efi` and raises the release counter. A release on trial that fails to read it reboots, and after three tries systemd-boot starts the previous release.
+A release is on trial until its slot's entry is first in `BootOrder`. `image-update boot-check` runs once the deployment's services are up. A release on trial passes when it can read and verify `latest`, which shows that it can still receive a fix. The check then copies the release's UKI to the default boot file, puts its entry first in `BootOrder` with an older release's entry after it, and raises the release counter.
+
+A release on trial that fails to read `latest` reboots, which spends one of its three tries.
+
+## Failures
+
+- A release that reboots before it passes, after a failed boot check, a failure in the init, or a panic with `panic=` among the kernel arguments, gives way to the previous release.
+- A UKI that the firmware refuses, such as one without a Secure Boot signature, leaves the firmware to start `BootOrder` in the same boot.
+- A hang lasts until something outside the VM reboots it. The UEFI specification gives a boot entry's image a 5-minute watchdog, which ends when the kernel leaves boot services. After the reboot, the firmware starts `BootOrder`, so a hung release on trial gives way to the previous release, and a hung release that had passed starts again.
+- A firmware that ignores `BootNext` starts the running release at each try. The updater then passes over the new release after three tries, so the VM keeps its running release through every update and logs `failed every boot` for each.
+- A firmware that loses the variables starts the default boot file, which holds the last release that passed its boot check.

@@ -18,7 +18,7 @@ image-update uki-policy "${inputs[@]}" -pcr11-policy policy.json -approved-polic
 image-update uki "${inputs[@]}" -pcr11-policy policy.json -signature pcr.signature -output uki.unsigned
 ```
 
-The build signs `uki.unsigned` and systemd-boot for Secure Boot. The image key then signs the manifest with ECDSA and SHA-256, and the upload puts the release's files before `latest`:
+The build signs `uki.unsigned` for Secure Boot. The image key then signs the manifest with ECDSA and SHA-256, and the upload puts the release's files before `latest`:
 
 ```
 image-update manifest -release "$release" -image image -uki uki -output manifest
@@ -31,7 +31,7 @@ aws s3 cp latest "s3://$bucket/latest"
 The first disk is a file or a volume:
 
 ```
-image-update disk -image image -uki uki -release "$release" -systemd-boot systemd-boot.efi -output /dev/disk/by-id/...
+image-update disk -image image -uki uki -output /dev/disk/by-id/...
 ```
 
 `-esp-mebibytes` and `-slot-mebibytes` size the ESP and each slot, 1024 and 4096 by default. A later image must fit the slot that the first disk made. The build runs `mkfs.erofs`, `veritysetup`, `ukify`, `sfdisk`, `mkfs.fat`, `mmd`, and `mcopy`.

@@ -49,8 +49,8 @@ func listPartitions() ([]partition, error) {
 type partitionTable struct {
 	SectorSize int64
 	Partitions []struct {
-		Node, Name string
-		Start      int64
+		Node, Name, UUID string
+		Start, Size      int64
 	}
 }
 

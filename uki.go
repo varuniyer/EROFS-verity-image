@@ -37,7 +37,7 @@ func (u *ukiInputs) flags(flags *flag.FlagSet) {
 }
 
 // further holds the flags that leave the measured sections alone.
-func (u ukiInputs) build(temporary, outputFile string, further ...string) error {
+func (u ukiInputs) build(outputFile string, further ...string) error {
 	encoded, err := os.ReadFile(u.verityFile)
 	if err != nil {
 		return err
@@ -55,17 +55,8 @@ func (u ukiInputs) build(temporary, outputFile string, further ...string) error 
 	if _, err := parseKernelArguments(line); err != nil {
 		return err
 	}
-	// systemd-boot orders entries by IMAGE_ID and then IMAGE_VERSION, the newest release first.
-	osReleaseText, err := os.ReadFile(u.osRelease)
-	if err != nil {
-		return err
-	}
-	osRelease := filepath.Join(temporary, "os-release")
-	if err := os.WriteFile(osRelease, fmt.Appendf(osReleaseText, "\nIMAGE_ID=image-update\nIMAGE_VERSION=%d\n", u.release), 0o644); err != nil {
-		return err
-	}
 	arguments := []string{"build", "--linux=" + u.kernel, "--initrd=" + u.initramfs, "--cmdline=" + line,
-		"--os-release=@" + osRelease, "--output=" + outputFile}
+		"--os-release=@" + u.osRelease, "--output=" + outputFile}
 	if u.stub != nil {
 		arguments = append(arguments, "--stub="+*u.stub)
 	}
@@ -107,7 +98,7 @@ func makeUKIPolicy(arguments []string) error {
 	if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: encoded}), 0o600); err != nil {
 		return err
 	}
-	if err := inputs.build(temporary, uki, "--pcr-banks=sha256", "--pcr-private-key="+keyFile,
+	if err := inputs.build(uki, "--pcr-banks=sha256", "--pcr-private-key="+keyFile,
 		"--pcr-public-key="+inputs.pcrPublicKey, "--phases="+unlockPhase); err != nil {
 		return err
 	}
@@ -200,5 +191,5 @@ func makeUKI(arguments []string) error {
 	if err := errors.Join(json.NewEncoder(section).Encode(policy), section.Close()); err != nil {
 		return err
 	}
-	return inputs.build(temporary, *outputFile, "--pcrpkey="+inputs.pcrPublicKey, "--section=.pcrsig:@"+section.Name())
+	return inputs.build(*outputFile, "--pcrpkey="+inputs.pcrPublicKey, "--section=.pcrsig:@"+section.Name())
 }

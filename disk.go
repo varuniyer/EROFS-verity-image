@@ -17,15 +17,10 @@ func writeDisk(arguments []string) (failure error) {
 	flags := flag.NewFlagSet("disk", flag.ContinueOnError)
 	image := flags.String("image", "", "The value is the image from make-image.")
 	uki := flags.String("uki", "", "The value is the image's Secure Boot signed UKI.")
-	release := flags.Uint64("release", 0, "The value is the UKI's release number.")
-	systemdBoot := flags.String("systemd-boot", "", "The value is the Secure Boot signed systemd-boot.")
 	espMebibytes := flags.Int64("esp-mebibytes", 1024, "The value is the ESP's size.")
 	slotMebibytes := flags.Int64("slot-mebibytes", 4096, "The value is each root slot's size.")
 	outputFile := flags.String("output", "", "The value is the disk file or volume to write.")
 	if err := parseFlags(flags, arguments); err != nil {
-		return err
-	}
-	if err := requireRelease(*release); err != nil {
 		return err
 	}
 	status, err := os.Stat(*image)
@@ -68,19 +63,13 @@ func writeDisk(arguments []string) (failure error) {
 	}
 	defer func() { failure = errors.Join(failure, os.RemoveAll(temporary)) }()
 	esp := filepath.Join(temporary, "esp")
-	// systemd-boot starts its first entry at once and refuses edits of it.
-	configuration := filepath.Join(temporary, "loader.conf")
-	if err := os.WriteFile(configuration, []byte("timeout 0\neditor no\n"), 0o644); err != nil {
-		return err
-	}
 	if _, err := run(nil, "mkfs.fat", "-C", "-F", "32", "-n", "ESP", esp, fmt.Sprint(*espMebibytes*1024)); err != nil {
 		return err
 	}
 	for _, step := range [][]string{
-		{"mmd", "-i", esp, "::/EFI", "::/EFI/BOOT", "::/" + entryDirectory, "::/loader"},
-		{"mcopy", "-i", esp, *systemdBoot, "::/EFI/BOOT/BOOTAA64.EFI"},
-		{"mcopy", "-i", esp, *uki, "::/" + entryDirectory + "/" + trialName(*release)},
-		{"mcopy", "-i", esp, configuration, "::/loader/loader.conf"},
+		{"mmd", "-i", esp, "::/EFI", "::/EFI/BOOT", "::/" + imageDirectory},
+		{"mcopy", "-i", esp, *uki, "::/" + defaultBootFile},
+		{"mcopy", "-i", esp, *uki, "::/" + ukiFile(slotNames[0])},
 	} {
 		if _, err := run(nil, step[0], step[1:]...); err != nil {
 			return err

@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -79,14 +80,12 @@ func release(t *testing.T, bucket memory, key *ecdsa.PrivateKey, number uint64, 
 	bucket[objectName(number, "image")], bucket[objectName(number, "uki")] = image, uki
 }
 
-// newInstallation is a VM that runs release 5 from its other slot, with the named ESP entries.
-func newInstallation(t *testing.T, entries ...string) installation {
+// newInstallation is a VM that runs release 5 from root-b. passed puts root-b's entry first in BootOrder, and
+// other describes root-a's entry, which is absent for nil.
+func newInstallation(t *testing.T, passed bool, other *slotEntry) installation {
 	directory := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(directory, entryDirectory), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range entries {
-		if err := os.WriteFile(filepath.Join(directory, entryDirectory, name), []byte(name), 0o600); err != nil {
+	for _, name := range []string{imageDirectory, "EFI/BOOT", "variables"} {
+		if err := os.MkdirAll(filepath.Join(directory, name), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -94,54 +93,106 @@ func newInstallation(t *testing.T, entries ...string) installation {
 	if err := os.WriteFile(slot, bytes.Repeat([]byte{'o'}, 3*chunkSize), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return installation{running: 5, esp: directory, unusedSlot: slot}
+	vm := installation{running: 5, runningSlot: "root-b", unusedSlot: "root-a", unusedSlotDevice: slot, esp: directory,
+		espLocation: espLocation{partitionNumber: 1, start: 2048, size: 4096, guid: "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"},
+		variables:   efiVariables(filepath.Join(directory, "variables"))}
+	files := map[string]string{ukiFile("root-b"): "uki 5", defaultBootFile: "uki 4"}
+	order := []uint16{3}
+	if err := vm.writeEntry("root-b", slotEntry{release: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if other != nil {
+		if err := vm.writeEntry("root-a", *other); err != nil {
+			t.Fatal(err)
+		}
+		files[ukiFile("root-a")] = "other uki"
+	}
+	if passed {
+		order = []uint16{0xA001, 0xA000, 3}
+	} else if other != nil {
+		order = []uint16{0xA000, 3}
+	}
+	if err := vm.variables.setBootOrder(order); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return vm
 }
 
-func entryFiles(t *testing.T, esp string) []string {
-	files, err := os.ReadDir(filepath.Join(esp, entryDirectory))
+// state returns what the firmware reads: BootOrder, BootNext, and root-a's entry.
+func state(t *testing.T, vm installation) (order []uint16, next []byte, other *slotEntry) {
+	t.Helper()
+	order, err := vm.variables.bootOrder()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
-	for _, file := range files {
-		names = append(names, file.Name())
+	if next, _, err = vm.variables.read("BootNext"); err != nil {
+		t.Fatal(err)
 	}
-	return names
+	entry, exists, err := vm.entry("root-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exists {
+		other = &entry
+	}
+	return order, next, other
+}
+
+func fileContent(t *testing.T, vm installation, name string) string {
+	t.Helper()
+	content, err := os.ReadFile(filepath.Join(vm.esp, name))
+	if errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(content)
 }
 
 func TestInstall(t *testing.T) {
 	key, other := newKey(t), newKey(t)
 	image := bytes.Repeat([]byte("image"), chunkSize/4)
 	uki := []byte("uki")
+	trialNext := []byte{0x00, 0xA0}
 	for _, test := range []struct {
 		name    string
-		entries []string
+		running bool // whether the running release is still on trial
+		other   *slotEntry
 		release uint64
 		alter   func(memory)
 		reboot  bool
 		failure string
-		after   []string
+		order   []uint16
+		next    []byte
+		after   *slotEntry
+		uki     string
 		written int
 	}{
-		{name: "newer", entries: []string{"image-5.efi", "image-4.efi"}, release: 6, reboot: true, after: []string{"image-5.efi", "image-6+3.efi"}, written: len(image)},
-		{name: "older", entries: []string{"image-5.efi"}, release: 4, after: []string{"image-5.efi"}},
-		{name: "same", entries: []string{"image-5.efi"}, release: 5, after: []string{"image-5.efi"}},
-		{name: "running on trial", entries: []string{"image-5+2-1.efi", "image-4.efi"}, release: 6, after: []string{"image-4.efi", "image-5+2-1.efi"}},
-		{name: "failed every boot", entries: []string{"image-5.efi", "image-6+0-3.efi"}, release: 6, after: []string{"image-5.efi", "image-6+0-3.efi"}},
-		{name: "installed, not booted", entries: []string{"image-5.efi", "image-6+3.efi"}, release: 6, reboot: true, after: []string{"image-5.efi", "image-6+3.efi"}},
-		{name: "after a failed release", entries: []string{"image-5.efi", "image-6+0-3.efi"}, release: 7, reboot: true, after: []string{"image-5.efi", "image-7+3.efi"}, written: len(image)},
-		{name: "another key", entries: []string{"image-5.efi", "image-4.efi"}, release: 6, alter: func(m memory) {
+		{name: "newer", other: &slotEntry{release: 4}, release: 6, reboot: true, order: []uint16{0xA001, 3}, next: trialNext, after: &slotEntry{6, 2}, uki: "uki", written: len(image)},
+		{name: "older", release: 4, order: []uint16{0xA001, 0xA000, 3}},
+		{name: "same", release: 5, order: []uint16{0xA001, 0xA000, 3}},
+		{name: "running on trial", running: true, other: &slotEntry{release: 4}, release: 6, order: []uint16{0xA000, 3}, after: &slotEntry{release: 4}, uki: "other uki"},
+		{name: "failed every boot", other: &slotEntry{release: 6}, release: 6, order: []uint16{0xA001, 0xA000, 3}, after: &slotEntry{release: 6}, uki: "other uki"},
+		{name: "back after a failed try", other: &slotEntry{6, 2}, release: 6, reboot: true, order: []uint16{0xA001, 0xA000, 3}, next: trialNext, after: &slotEntry{6, 1}, uki: "other uki"},
+		{name: "after a failed release", other: &slotEntry{release: 6}, release: 7, reboot: true, order: []uint16{0xA001, 3}, next: trialNext, after: &slotEntry{7, 2}, uki: "uki", written: len(image)},
+		{name: "another key", other: &slotEntry{release: 4}, release: 6, alter: func(m memory) {
 			release(t, m, other, 6, image, uki)
-		}, failure: "fails to verify", after: []string{"image-4.efi", "image-5.efi"}},
-		{name: "changed manifest", entries: []string{"image-5.efi"}, release: 6, alter: func(m memory) {
+		}, failure: "fails to verify", order: []uint16{0xA001, 0xA000, 3}, after: &slotEntry{release: 4}, uki: "other uki"},
+		{name: "changed manifest", release: 6, alter: func(m memory) {
 			m[latestObject] = bytes.Replace(m[latestObject], []byte(`"release":6`), []byte(`"release":9`), 1)
-		}, failure: "fails to verify", after: []string{"image-5.efi"}},
-		{name: "changed second chunk", entries: []string{"image-5.efi", "image-4.efi"}, release: 6, alter: func(m memory) {
+		}, failure: "fails to verify", order: []uint16{0xA001, 0xA000, 3}},
+		{name: "changed second chunk", other: &slotEntry{release: 4}, release: 6, alter: func(m memory) {
 			m[objectName(6, "image")] = append(bytes.Clone(image[:len(image)-1]), 'X')
-		}, failure: "a chunk 1 whose hash differs", after: []string{"image-5.efi"}, written: chunkSize},
-		{name: "changed UKI", entries: []string{"image-5.efi"}, release: 6, alter: func(m memory) {
+		}, failure: "a chunk 1 whose hash differs", order: []uint16{0xA001, 3}, written: chunkSize},
+		{name: "changed UKI", release: 6, alter: func(m memory) {
 			m[objectName(6, "uki")] = []byte("UKI")
-		}, failure: "a chunk 0 whose hash differs", after: []string{"image-5.efi"}, written: len(image)},
+		}, failure: "a chunk 0 whose hash differs", order: []uint16{0xA001, 3}, written: len(image)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			bucket := memory{}
@@ -149,7 +200,7 @@ func TestInstall(t *testing.T) {
 			if test.alter != nil {
 				test.alter(bucket)
 			}
-			vm := newInstallation(t, test.entries...)
+			vm := newInstallation(t, !test.running, test.other)
 			reboot, err := vm.install(bucket, &key.PublicKey)
 			if test.failure == "" && err != nil || test.failure != "" && (err == nil || !strings.Contains(err.Error(), test.failure)) {
 				t.Fatalf("error %v, want %q", err, test.failure)
@@ -157,10 +208,17 @@ func TestInstall(t *testing.T) {
 			if reboot != test.reboot {
 				t.Errorf("reboot %v", reboot)
 			}
-			if got := entryFiles(t, vm.esp); !slices.Equal(got, test.after) {
-				t.Errorf("entries %v, want %v", got, test.after)
+			order, next, after := state(t, vm)
+			if !slices.Equal(order, test.order) || !bytes.Equal(next, test.next) {
+				t.Errorf("BootOrder %04X and BootNext %x, want %04X and %x", order, next, test.order, test.next)
 			}
-			slot, err := os.ReadFile(vm.unusedSlot)
+			if (after == nil) != (test.after == nil) || after != nil && *after != *test.after {
+				t.Errorf("root-a's entry %+v, want %+v", after, test.after)
+			}
+			if got := fileContent(t, vm, ukiFile("root-a")); got != test.uki {
+				t.Errorf("root-a's UKI %q, want %q", got, test.uki)
+			}
+			slot, err := os.ReadFile(vm.unusedSlotDevice)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -168,6 +226,37 @@ func TestInstall(t *testing.T) {
 			copy(want, image[:test.written])
 			if !bytes.Equal(slot, want) {
 				t.Errorf("the slot holds other bytes than the first %d of the image over its old content", test.written)
+			}
+		})
+	}
+}
+
+func TestMarkPassed(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		other *slotEntry
+		order []uint16
+	}{
+		{name: "first release", order: []uint16{0xA001, 3}},
+		{name: "older release kept", other: &slotEntry{release: 4}, order: []uint16{0xA001, 0xA000, 3}},
+		{name: "newer release left out", other: &slotEntry{6, 1}, order: []uint16{0xA001, 3}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			vm := newInstallation(t, false, test.other)
+			if onTrial, err := vm.onTrial(); err != nil || !onTrial {
+				t.Fatalf("on trial %v, %v", onTrial, err)
+			}
+			if err := vm.markPassed(); err != nil {
+				t.Fatal(err)
+			}
+			if onTrial, err := vm.onTrial(); err != nil || onTrial {
+				t.Errorf("on trial %v after markPassed, %v", onTrial, err)
+			}
+			if order, _, _ := state(t, vm); !slices.Equal(order, test.order) {
+				t.Errorf("BootOrder %04X, want %04X", order, test.order)
+			}
+			if got := fileContent(t, vm, defaultBootFile); got != "uki 5" {
+				t.Errorf("the default boot file holds %q", got)
 			}
 		})
 	}

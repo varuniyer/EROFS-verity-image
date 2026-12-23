@@ -5,16 +5,12 @@ import (
 	"errors"
 	"flag"
 	"log"
-	"os"
-	"path/filepath"
-	"slices"
-	"syscall"
 	"time"
 )
 
 // checkBoot keeps a new release when it can read and verify the bucket's latest manifest, which is what
-// receiving a fix takes. It then blesses the release's entry and raises the release counter. A release on
-// trial that fails to read the manifest reboots, which spends one of its tries.
+// receiving a fix takes. It then marks the release as passed and raises the release counter. A release on trial that
+// fails to read the manifest reboots, after which the firmware starts the release in BootOrder.
 func checkBoot(arguments []string) error {
 	flags := flag.NewFlagSet("boot-check", flag.ContinueOnError)
 	timeout := flags.Duration("timeout", 5*time.Minute, "The value is how long a release on trial tries to read the latest manifest.")
@@ -31,10 +27,9 @@ func checkBoot(arguments []string) error {
 	}
 	var onTrial bool
 	var running uint64
-	if err := withESP(func(release uint64, _ []partition, _ partition, esp string) error {
-		running = release
-		entries, err := listEntries(esp)
-		onTrial = slices.ContainsFunc(entries, func(found entry) bool { return found.isTrialOf(release) })
+	if err := withInstallation(func(found installation) error {
+		running = found.running
+		onTrial, err = found.onTrial()
 		return err
 	}); err != nil {
 		return err
@@ -51,27 +46,11 @@ func checkBoot(arguments []string) error {
 			}
 			time.Sleep(10 * time.Second)
 		}
-		// Blessing renames the running release's entry to that of a good entry, whose tries systemd-boot leaves
-		// uncounted.
-		if err := withESP(func(_ uint64, _ []partition, _ partition, esp string) error {
-			entries, err := listEntries(esp)
-			if err != nil {
-				return err
-			}
-			for _, found := range entries {
-				if found.isTrialOf(running) {
-					if err := os.Rename(found.file, filepath.Join(esp, entryDirectory, entryStem(running)+".efi")); err != nil {
-						return err
-					}
-					syscall.Sync()
-					log.Printf("release %d passed its boot check", running)
-				}
-			}
-			return nil
-		}); err != nil {
+		if err := withInstallation(installation.markPassed); err != nil {
 			return err
 		}
+		log.Printf("release %d passed its boot check", running)
 	}
-	// Every boot of a blessed release raises the counter, so a run that stopped after bless ends here.
+	// Every boot of a release that passed raises the counter, so a run that stopped after markPassed ends here.
 	return raiseCounter(running)
 }

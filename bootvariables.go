@@ -21,6 +21,11 @@ const (
 	loadOptionActive   = 0x1
 )
 
+// entryNumber is the number of the slot's Boot#### variable, whose entry starts the slot's UKI.
+func entryNumber(slot string) uint16 { return 0xA000 + uint16(slices.Index(slotNames, slot)) }
+
+func entryVariable(slot string) string { return fmt.Sprintf("Boot%04X", entryNumber(slot)) }
+
 // efiVariables is the directory where efivarfs is mounted.
 type efiVariables string
 
@@ -76,6 +81,9 @@ func (v efiVariables) setBootOrder(order []uint16) error {
 	return v.write("BootOrder", value)
 }
 
+// bootNext is the value of BootNext that names the entry.
+func bootNext(number uint16) []byte { return binary.LittleEndian.AppendUint16(nil, number) }
+
 // removeFromBootOrder takes the entry out of BootOrder and of BootNext.
 func (v efiVariables) removeFromBootOrder(number uint16) error {
 	order, err := v.bootOrder()
@@ -88,7 +96,7 @@ func (v efiVariables) removeFromBootOrder(number uint16) error {
 		}
 	}
 	next, set, err := v.read("BootNext")
-	if err != nil || !set || !bytes.Equal(next, binary.LittleEndian.AppendUint16(nil, number)) {
+	if err != nil || !set || !bytes.Equal(next, bootNext(number)) {
 		return err
 	}
 	return v.remove("BootNext")
