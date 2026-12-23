@@ -40,8 +40,21 @@ func makeKernelConfig(arguments []string) error {
 	if err := parseFlags(flags, arguments); err != nil {
 		return err
 	}
-	line, err := releaseCommandLine(*cmdlineFile, *verityFile, *release)
+	encoded, err := os.ReadFile(*verityFile)
 	if err != nil {
+		return err
+	}
+	var values verity
+	if err := json.Unmarshal(encoded, &values); err != nil {
+		return err
+	}
+	own, err := os.ReadFile(*cmdlineFile)
+	if err != nil {
+		return err
+	}
+	line := strings.Join(strings.Fields(string(own)), " ") + " " + kernelArguments{release: *release, verity: values}.String()
+	// The parser refuses a second erofs-verity-image.release or erofs-verity-image.verity among the deployment's own words.
+	if _, err := parseKernelArguments(line); err != nil {
 		return err
 	}
 	if len(line) >= commandLineSize {
@@ -62,34 +75,11 @@ func makeKernelConfig(arguments []string) error {
 	return os.WriteFile(*outputFile, []byte(fragment), 0o644)
 }
 
-// releaseCommandLine joins the deployment's own kernel arguments and the release's.
-func releaseCommandLine(cmdlineFile, verityFile string, release uint64) (string, error) {
-	encoded, err := os.ReadFile(verityFile)
-	if err != nil {
-		return "", err
-	}
-	var values verity
-	if err := json.Unmarshal(encoded, &values); err != nil {
-		return "", err
-	}
-	own, err := os.ReadFile(cmdlineFile)
-	if err != nil {
-		return "", err
-	}
-	line := strings.Join(strings.Fields(string(own)), " ") + " " + kernelArguments{release: release, verity: values}.String()
-	// The parser refuses a second erofs-verity-image.release or erofs-verity-image.verity among the deployment's own words.
-	if _, err := parseKernelArguments(line); err != nil {
-		return "", err
-	}
-	return line, nil
-}
-
-// pcrPolicy is what the PCR key signs for a release, with the signature once it is made. A UKI carries it in
-// .pcrsig with its PCR 11 digest, and a kernel with a built-in command line takes it in a file of its own.
+// pcrPolicy is the file that unlock-var reads from the ESP once it holds the PCR key's signature. It stands
+// beside the kernel, outside the file whose hash it holds.
 type pcrPolicy struct {
-	PCR11     string   `json:"pcr11_policy,omitempty"`
-	Release   uint64   `json:"release,omitempty"`
-	Branches  [][]byte `json:"branches,omitempty"`
+	Release   uint64   `json:"release"`
+	Branches  [][]byte `json:"branches"`
 	Signature []byte   `json:"signature,omitempty"`
 }
 
@@ -205,22 +195,6 @@ func makePCRPolicy(arguments []string) error {
 	return os.WriteFile(*approvedFile, approved, 0o644)
 }
 
-func verifyApprovedPolicy(public *rsa.PublicKey, approved, signature []byte) error {
-	hashed := sha256.Sum256(approved)
-	if err := rsa.VerifyPKCS1v15(public, crypto.SHA256, hashed[:], signature); err != nil {
-		return fmt.Errorf("the approved policy's signature fails to verify: %w", err)
-	}
-	return nil
-}
-
-func readBase64(file string) ([]byte, error) {
-	text, err := os.ReadFile(file)
-	if err != nil {
-		return nil, err
-	}
-	return base64.StdEncoding.DecodeString(strings.TrimSpace(string(text)))
-}
-
 // makeSignedPCRPolicy joins the PCR policy and the PCR key's signature over its approved policy.
 func makeSignedPCRPolicy(arguments []string) error {
 	flags := flag.NewFlagSet("signed-pcr-policy", flag.ContinueOnError)
@@ -235,7 +209,11 @@ func makeSignedPCRPolicy(arguments []string) error {
 	if err != nil {
 		return err
 	}
-	if policy.Signature, err = readBase64(*signatureFile); err != nil {
+	text, err := os.ReadFile(*signatureFile)
+	if err != nil {
+		return err
+	}
+	if policy.Signature, err = base64.StdEncoding.DecodeString(strings.TrimSpace(string(text))); err != nil {
 		return err
 	}
 	approved, err := approvedPolicy(policy.Branches, policy.Release)
@@ -246,8 +224,9 @@ func makeSignedPCRPolicy(arguments []string) error {
 	if err != nil {
 		return err
 	}
-	if err := verifyApprovedPolicy(public, approved, policy.Signature); err != nil {
-		return err
+	hashed := sha256.Sum256(approved)
+	if err := rsa.VerifyPKCS1v15(public, crypto.SHA256, hashed[:], policy.Signature); err != nil {
+		return fmt.Errorf("the approved policy's signature fails to verify: %w", err)
 	}
 	return policy.write(*outputFile)
 }

@@ -21,7 +21,7 @@ type verity struct {
 }
 
 // makeImage writes the EROFS filesystem of a tree with its hash tree appended, and the verity values the
-// UKI's command line takes.
+// kernel's command line takes.
 func makeImage(arguments []string) error {
 	flags := flag.NewFlagSet("make-image", flag.ContinueOnError)
 	root := flags.String("root", "", "The value is the tree to make the image from.")

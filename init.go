@@ -6,20 +6,14 @@ import (
 	"io"
 	"log"
 	"os"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 	"unsafe"
 )
 
-// runtimeDirectory holds what the initramfs hands to the real root, the files of the UKI's PCR policy among
-// them, which systemd-stub places in /.extra of the initramfs under these names.
-const (
-	runtimeDirectory = "/run/erofs-verity-image"
-	pcrSignatureFile = "tpm2-pcr-signature.json"
-	pcrPublicKeyFile = "tpm2-pcr-public-key.pem"
-)
+// runtimeDirectory holds the overlay of /etc and what the commands keep for one boot.
+const runtimeDirectory = "/run/erofs-verity-image"
 
 // initialize is the initramfs's init. It returns only by executing the real root's init, and a failure
 // reboots the machine, which spends one of the boot entry's tries.
@@ -96,19 +90,6 @@ func switchRoot() error {
 	if err := os.MkdirAll(runtimeDirectory, 0o700); err != nil {
 		return err
 	}
-	for _, name := range []string{pcrSignatureFile, pcrPublicKeyFile} {
-		content, err := os.ReadFile("/.extra/" + name)
-		// A kernel without systemd-stub leaves /.extra absent, and unlock-var then reads the ESP.
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(filepath.Join(runtimeDirectory, name), content, 0o400); err != nil {
-			return err
-		}
-	}
 	// Every boot starts /etc from the image's copy, under a tmpfs overlay.
 	upper, work := runtimeDirectory+"/etc", runtimeDirectory+"/etc-work"
 	for _, directory := range []string{upper, work} {
@@ -167,7 +148,7 @@ const rootMapping = "root"
 var slotNames = []string{"root-a", "root-b"}
 
 // openRoot maps as /dev/mapper/root the slot partition whose blocks verify under the command line's root
-// hash. One signed UKI boots from either slot, so the command line leaves the choice to this probe.
+// hash. One signed kernel boots from either slot, so the command line leaves the choice to this probe.
 func openRoot(values verity) error {
 	deadline := time.Now().Add(60 * time.Second)
 	for {

@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// kernelArguments holds the words of a signed UKI's command line that the image's own programs read.
+// kernelArguments holds the words of the signed kernel's built-in command line that the image's own programs read.
 type kernelArguments struct {
 	release uint64
 	verity  verity

@@ -20,8 +20,6 @@ var commands = []struct {
 }{
 	{"make-image", makeImage},
 	{"initramfs", makeInitramfs},
-	{"uki-policy", makeUKIPolicy},
-	{"uki", makeUKI},
 	{"kernel-config", makeKernelConfig},
 	{"pcr-policy", makePCRPolicy},
 	{"signed-pcr-policy", makeSignedPCRPolicy},

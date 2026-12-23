@@ -21,7 +21,7 @@ const (
 	loadOptionActive   = 0x1
 )
 
-// entryNumber is the number of the slot's Boot#### variable, whose entry starts the slot's UKI.
+// entryNumber is the number of the slot's Boot#### variable, whose entry starts the slot's kernel.
 func entryNumber(slot string) uint16 { return 0xA000 + uint16(slices.Index(slotNames, slot)) }
 
 func entryVariable(slot string) string { return fmt.Sprintf("Boot%04X", entryNumber(slot)) }
