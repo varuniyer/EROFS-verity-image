@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs every check of this repository on an arm64 machine with the newest stable Go, curl, and podman on PATH.
+# Runs every check of this repository on an arm64 machine with the newest stable Go and podman on PATH.
 # The VM test boots images in QEMU as an unprivileged user, without KVM.
 set -euo pipefail
 cd "$(dirname "$(realpath "$0")")"

@@ -1,14 +1,16 @@
 package main
 
 import (
+	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -44,11 +46,25 @@ func openBucket() (*bucket, error) {
 	if err != nil {
 		return nil, err
 	}
-	opened := &bucket{client: http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Proxy: nil}}}
-	if err := json.Unmarshal(encoded, &opened.configuration); err != nil {
+	var parsed configuration
+	if err := json.Unmarshal(encoded, &parsed); err != nil {
 		return nil, err
 	}
-	return opened, nil
+	return newBucket(parsed), nil
+}
+
+// newBucket returns a bucket whose client connects directly, returns a redirect as the answer, and verifies
+// TLS certificates against the image's CA bundle. A connection, with its TLS handshake, takes at most 10 seconds.
+func newBucket(parsed configuration) *bucket {
+	return &bucket{configuration: parsed, client: http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Transport: &http.Transport{
+			Proxy:                  nil,
+			DialTLSContext:         (&tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second}}).DialContext,
+			DisableCompression:     true,
+			MaxResponseHeaderBytes: 300 << 10,
+		},
+	}}
 }
 
 func (b *bucket) request(method, path string, header http.Header) (string, error) {
@@ -56,7 +72,9 @@ func (b *bucket) request(method, path string, header http.Header) (string, error
 	if b.configuration.Metadata != nil {
 		metadata = *b.configuration.Metadata
 	}
-	request, err := http.NewRequest(method, metadata+path, nil)
+	deadline, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(deadline, method, metadata+path, nil)
 	if err != nil {
 		return "", err
 	}
@@ -74,7 +92,6 @@ func (b *bucket) request(method, path string, header http.Header) (string, error
 }
 
 // get returns length bytes of the object from offset, or the rest of a shorter object.
-// curl signs the request with SigV4.
 func (b *bucket) get(object string, offset, length int64) ([]byte, error) {
 	token, err := b.request("PUT", "/latest/api/token", http.Header{"X-Aws-Ec2-Metadata-Token-Ttl-Seconds": {"60"}})
 	if err != nil {
@@ -98,8 +115,8 @@ func (b *bucket) get(object string, offset, length int64) ([]byte, error) {
 		return nil, errors.New("IMDS's credentials must be JSON")
 	}
 	for _, value := range []string{credentials.AccessKeyID, credentials.SecretAccessKey, credentials.Token} {
-		if !regexp.MustCompile(`^[!#-\[\]-~]+$`).MatchString(value) {
-			return nil, errors.New("IMDS's credentials hold a character that curl's configuration cannot quote")
+		if !regexp.MustCompile(`^[!-~]+$`).MatchString(value) {
+			return nil, errors.New("IMDS's credentials must be nonempty printable ASCII without spaces")
 		}
 	}
 	if !regexp.MustCompile(`^[a-z0-9-]+$`).MatchString(region) {
@@ -109,10 +126,28 @@ func (b *bucket) get(object string, offset, length int64) ([]byte, error) {
 	if b.configuration.Endpoint != nil {
 		endpoint = *b.configuration.Endpoint
 	}
-	// -q comes first, so curl skips .curlrc. --max-filesize and --range bound what an answer can hold.
-	data, err := run([]byte(fmt.Sprintf("user = \"%s:%s\"\nheader = \"X-Amz-Security-Token: %s\"\n", credentials.AccessKeyID, credentials.SecretAccessKey, credentials.Token)), "curl", "-q", "-sS", "--fail", "--config", "-", "--aws-sigv4", "aws:amz:"+region+":s3",
-		"--header", "x-amz-content-sha256: UNSIGNED-PAYLOAD", "--connect-timeout", "10", "--max-time", "300",
-		"--max-filesize", strconv.FormatInt(length, 10), "--range", fmt.Sprintf("%d-%d", offset, offset+length-1), endpoint+"/"+object)
+	deadline, cancel := context.WithTimeout(context.Background(), 300*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(deadline, "GET", endpoint+"/"+object, nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", offset, offset+length-1))
+	request.Header.Set("X-Amz-Content-Sha256", "UNSIGNED-PAYLOAD")
+	request.Header.Set("X-Amz-Date", time.Now().UTC().Format("20060102T150405Z"))
+	request.Header.Set("X-Amz-Security-Token", credentials.Token)
+	sign(request, credentials.AccessKeyID, credentials.SecretAccessKey, region)
+	response, err := b.client.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	// S3 answers a range that it can satisfy with 206 Partial Content.
+	if response.StatusCode != http.StatusPartialContent {
+		return nil, fmt.Errorf("S3 answered %s with %s", object, response.Status)
+	}
+	// One byte past the range shows an answer that is too long.
+	data, err := io.ReadAll(io.LimitReader(response.Body, length+1))
 	if err == nil && int64(len(data)) > length {
 		err = fmt.Errorf("the answer for %s is longer than the %d bytes asked for", object, length)
 	}

@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -174,11 +173,8 @@ func TestInstall(t *testing.T) {
 	}
 }
 
-// TestBucket runs curl against a stand-in for IMDS and S3.
+// TestBucket runs the bucket against a stand-in for IMDS and S3.
 func TestBucket(t *testing.T) {
-	if _, err := exec.LookPath("curl"); err != nil {
-		t.Skip("curl is not installed")
-	}
 	object := []byte("0123456789")
 	var authorization, token string
 	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
@@ -194,12 +190,19 @@ func TestBucket(t *testing.T) {
 		case "/latest":
 			authorization, token = request.Header.Get("Authorization"), request.Header.Get("X-Amz-Security-Token")
 			http.ServeContent(response, request, "latest", time.Time{}, bytes.NewReader(object))
+		case "/redirect":
+			http.Redirect(response, request, "/latest", http.StatusTemporaryRedirect)
+		case "/whole":
+			response.Write(object)
+		case "/long":
+			response.WriteHeader(http.StatusPartialContent)
+			response.Write(object)
 		default:
 			http.NotFound(response, request)
 		}
 	}))
 	defer server.Close()
-	source := &bucket{configuration: configuration{Endpoint: &server.URL, Metadata: &server.URL}}
+	source := newBucket(configuration{Endpoint: &server.URL, Metadata: &server.URL})
 	got, err := source.get("latest", 2, 4)
 	if err != nil || string(got) != "2345" {
 		t.Fatalf("%q, %v", got, err)
@@ -210,7 +213,15 @@ func TestBucket(t *testing.T) {
 	if got, err := source.get("latest", 0, 100); err != nil || string(got) != "0123456789" {
 		t.Errorf("a range past the end: %q, %v", got, err)
 	}
-	if _, err := source.get("missing", 0, 4); err == nil {
-		t.Error("a missing object read without an error")
+	for name, failure := range map[string]string{"missing": "404", "redirect": "307", "whole": "200 OK", "long": "longer than the 4 bytes"} {
+		if _, err := source.get(name, 0, 4); err == nil || !strings.Contains(err.Error(), failure) {
+			t.Errorf("%s: error %v, want %q", name, err, failure)
+		}
+	}
+	untrusted := httptest.NewTLSServer(http.NotFoundHandler())
+	defer untrusted.Close()
+	source = newBucket(configuration{Endpoint: &untrusted.URL, Metadata: &server.URL})
+	if _, err := source.get("latest", 0, 4); err == nil || !strings.Contains(err.Error(), "certificate") {
+		t.Errorf("a certificate outside the CA bundle: %v", err)
 	}
 }

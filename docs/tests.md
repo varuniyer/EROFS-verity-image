@@ -2,7 +2,7 @@
 
 ## Go Tests
 
-`go test ./...` installs releases from a bucket in memory into a directory and a file, checks every refusal of the updater, and runs curl against a stand-in for IMDS and S3. It also covers the command line's parser, the module order, and the check of `/var`'s cipher.
+`go test ./...` installs releases from a bucket in memory into a directory and a file, checks every refusal of the updater, and reads from a stand-in for IMDS and S3, which includes a redirect, an answer longer than its range, and an untrusted TLS certificate. A further test signs the request of AWS's SigV4 example. It also covers the command line's parser, the module order, and the check of `/var`'s cipher.
 
 ## VM Test
 
