@@ -20,6 +20,8 @@ var commands = []struct {
 }{
 	{"make-image", makeImage},
 	{"initramfs", makeInitramfs},
+	{"manifest", writeManifest},
+	{"latest", writeLatest},
 }
 
 func main() {
