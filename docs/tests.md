@@ -25,4 +25,4 @@ It attacks the boot itself:
 - A newer release's signed PCR policy under the older release's name, and a policy signed by another key, leave `/var` locked.
 - The kernel tree keeps only the module signing certificate.
 
-`check.sh` runs both.
+`go run ./check` runs both.
