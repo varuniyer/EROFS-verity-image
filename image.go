@@ -37,7 +37,7 @@ func makeImage(arguments []string) error {
 	if fileContexts != nil {
 		mkfs = append(mkfs, "--file-contexts="+*fileContexts)
 	}
-	if _, err := run("mkfs.erofs", append(mkfs, *outputFile, *root)...); err != nil {
+	if _, err := run(nil, "mkfs.erofs", append(mkfs, *outputFile, *root)...); err != nil {
 		return err
 	}
 	status, err := os.Stat(*outputFile)
@@ -50,7 +50,7 @@ func makeImage(arguments []string) error {
 	salt := make([]byte, 32)
 	rand.Read(salt)
 	values := verity{DataBlocks: uint64(status.Size() / blockSize), Salt: hex.EncodeToString(salt)}
-	report, err := run("veritysetup", "format", "--no-superblock", fmt.Sprintf("--data-blocks=%d", values.DataBlocks),
+	report, err := run(nil, "veritysetup", "format", "--no-superblock", fmt.Sprintf("--data-blocks=%d", values.DataBlocks),
 		fmt.Sprintf("--hash-offset=%d", status.Size()), fmt.Sprintf("--data-block-size=%d", blockSize),
 		fmt.Sprintf("--hash-block-size=%d", blockSize), "--salt="+values.Salt, *outputFile, *outputFile)
 	if err != nil {

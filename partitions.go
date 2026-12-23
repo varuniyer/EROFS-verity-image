@@ -12,6 +12,7 @@ type partition struct {
 	label        string
 	devicePath   string
 	deviceNumber string
+	diskName     string
 }
 
 func listPartitions() ([]partition, error) {
@@ -38,7 +39,7 @@ func listPartitions() ([]partition, error) {
 			continue
 		}
 		partitions = append(partitions, partition{label: values["PARTNAME"], devicePath: "/dev/" + values["DEVNAME"],
-			deviceNumber: values["MAJOR"] + ":" + values["MINOR"]})
+			deviceNumber: values["MAJOR"] + ":" + values["MINOR"], diskName: filepath.Base(filepath.Dir(directory))})
 	}
 	return partitions, nil
 }

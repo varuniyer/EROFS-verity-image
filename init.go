@@ -25,8 +25,7 @@ func initialize() {
 	err := switchRoot()
 	log.Printf("image-update init: %v", err)
 	time.Sleep(10 * time.Second)
-	syscall.Sync()
-	syscall.Reboot(syscall.LINUX_REBOOT_CMD_RESTART)
+	reboot()
 	select {}
 }
 
@@ -79,11 +78,7 @@ func switchRoot() error {
 			return fmt.Errorf("the init failed to load %s: %w", name, errno)
 		}
 	}
-	line, err := os.ReadFile("/proc/cmdline")
-	if err != nil {
-		return err
-	}
-	booted, err := parseKernelArguments(string(line))
+	booted, err := readKernelArguments()
 	if err != nil {
 		return err
 	}
@@ -201,4 +196,9 @@ func openRoot(values verity) error {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+}
+
+func reboot() error {
+	syscall.Sync()
+	return syscall.Reboot(syscall.LINUX_REBOOT_CMD_RESTART)
 }

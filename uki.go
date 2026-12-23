@@ -69,7 +69,7 @@ func (u ukiInputs) build(temporary, outputFile string, further ...string) error 
 	if u.stub != nil {
 		arguments = append(arguments, "--stub="+*u.stub)
 	}
-	_, err = run("ukify", append(arguments, further...)...)
+	_, err = run(nil, "ukify", append(arguments, further...)...)
 	return err
 }
 
@@ -108,7 +108,7 @@ func makeUKIPolicy(arguments []string) error {
 		return err
 	}
 	if err := inputs.build(temporary, uki, "--pcr-banks=sha256", "--pcr-private-key="+keyFile,
-		"--pcr-public-key="+inputs.pcrPublicKey, "--phases=enter-initrd"); err != nil {
+		"--pcr-public-key="+inputs.pcrPublicKey, "--phases="+unlockPhase); err != nil {
 		return err
 	}
 	file, err := pe.Open(uki)

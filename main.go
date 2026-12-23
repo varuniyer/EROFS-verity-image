@@ -24,6 +24,8 @@ var commands = []struct {
 	{"uki", makeUKI},
 	{"manifest", writeManifest},
 	{"latest", writeLatest},
+	{"boot-check", checkBoot},
+	{"update", update},
 }
 
 func main() {
@@ -75,9 +77,11 @@ func parseFlags(flags *flag.FlagSet, arguments []string, optional ...string) err
 	return nil
 }
 
-// A program that fails yields an error that carries what it wrote to standard error.
-func run(name string, arguments ...string) ([]byte, error) {
+// run returns the standard output of a program that reads stdin, and a failure carries its standard error. Secrets
+// reach a program through stdin or a file descriptor, which keeps them out of its arguments.
+func run(stdin []byte, name string, arguments ...string) ([]byte, error) {
 	command := exec.Command(name, arguments...)
+	command.Stdin = bytes.NewReader(stdin)
 	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
 	if err := command.Run(); err != nil {

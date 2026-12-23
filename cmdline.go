@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -44,6 +45,14 @@ func parseKernelArguments(line string) (kernelArguments, error) {
 		return parsed, errors.New("the command line needs one iu.release above 0 and one iu.verity")
 	}
 	return parsed, nil
+}
+
+func readKernelArguments() (kernelArguments, error) {
+	line, err := os.ReadFile("/proc/cmdline")
+	if err != nil {
+		return kernelArguments{}, err
+	}
+	return parseKernelArguments(string(line))
 }
 
 func parseVerity(value string) (verity, error) {
