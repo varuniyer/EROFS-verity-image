@@ -2,11 +2,11 @@
 
 ## Disk
 
-The disk has a GPT with four partitions: the ESP, `root-a`, `root-b`, and `var`. A slot holds an EROFS filesystem and, after it, its dm-verity hash tree without a superblock. The build writes the first three partitions, and the first boot adds `var` in the space that the VM's volume has beyond them. The ESP holds each slot's UKI as `EFI/erofs-verity-image/root-a.efi` or `root-b.efi`, and the firmware's default boot file, `EFI/BOOT/BOOTAA64.EFI`. For a release with a signed PCR policy, the ESP also holds it as `EFI/erofs-verity-image/release-N.signed-pcr-policy.json`. The updater writes only slots, files on the ESP, and UEFI variables, and leaves the partition table as it is.
+The disk has a GPT with four partitions: the ESP, `root-a`, `root-b`, and `var`. A slot holds an EROFS filesystem and, after it, its dm-verity hash tree without a superblock. The build writes the first three partitions, and the first boot adds `var` in the space that the VM's volume has beyond them. The ESP holds each slot's boot file as `EFI/erofs-verity-image/root-a.efi` or `root-b.efi`, and the firmware's default boot file, `EFI/BOOT/BOOTAA64.EFI`. A release's boot file is a UKI or a kernel with a built-in command line (see [Building a Release](building.md)). For a release with a signed PCR policy, the ESP also holds it as `EFI/erofs-verity-image/release-N.signed-pcr-policy.json`. The updater writes only slots, files on the ESP, and UEFI variables, and leaves the partition table as it is.
 
 ## Boot Entries
 
-Each slot has one UEFI boot entry, `BootA000` for `root-a` and `BootA001` for `root-b`, which starts the slot's UKI. The entry's description records the release in the slot and the tries that the release has left. `BootOrder` lists the entries that the firmware tries at every boot. `BootNext` names one entry for the next boot alone, and the firmware deletes it before it starts that entry. `erofs-verity-image` writes these variables through efivarfs.
+Each slot has one UEFI boot entry, `BootA000` for `root-a` and `BootA001` for `root-b`, which starts the slot's boot file. The entry's description records the release in the slot and the tries that the release has left. `BootOrder` lists the entries that the firmware tries at every boot. `BootNext` names one entry for the next boot alone, and the firmware deletes it before it starts that entry. `erofs-verity-image` writes these variables through efivarfs.
 
 ## Command Line
 
@@ -26,9 +26,9 @@ The init calls the kernel's device-mapper interface itself, so the initramfs hol
 
 `erofs-verity-image update` reads the one object `latest`, which holds a signature and a manifest, at most 1 MiB. It verifies the ECDSA signature under `/etc/erofs-verity-image/image.pub` before it parses the manifest. It then writes a release only if the release is newer than the running one and has not failed every boot:
 
-1. It removes the other slot's entry from `BootOrder` and `BootNext`, and deletes the entry, its UKI, and every signed PCR policy but the running release's.
+1. It removes the other slot's entry from `BootOrder` and `BootNext`, and deletes the entry, its boot file, and every signed PCR policy but the running release's.
 2. It downloads the image in 4 MiB ranges into the other slot, and writes each range only after its SHA-256 matches the manifest.
-3. It downloads the signed PCR policy of a release that has one, and the UKI, the same way, and names the UKI after the slot.
+3. It downloads the signed PCR policy of a release that has one, and the boot file, the same way, and names the boot file after the slot.
 4. It writes the slot's entry, sets `BootNext` to it, and reboots.
 
 A new release that fails to pass its boot check leaves the VM in the previous release, whose next `update` sets `BootNext` to the new release again and reboots. After three tries the updater passes over the release.
@@ -39,7 +39,7 @@ The releases lie in an S3 bucket. The VM reads them with one signed GET for each
 
 ## Boot Check and Fallback
 
-A release is on trial until its slot's entry is first in `BootOrder`. `erofs-verity-image boot-check` runs once the deployment's services are up. A release on trial passes when it can read and verify `latest`, which shows that it can still receive a fix. The check then copies the release's UKI to the default boot file, puts its entry first in `BootOrder` with an older release's entry after it, and raises the release counter.
+A release is on trial until its slot's entry is first in `BootOrder`. `erofs-verity-image boot-check` runs once the deployment's services are up. A release on trial passes when it can read and verify `latest`, which shows that it can still receive a fix. The check then copies the release's boot file to the default boot file, puts its entry first in `BootOrder` with an older release's entry after it, and raises the release counter.
 
 A release on trial that fails to read `latest` reboots, which spends one of its three tries.
 

@@ -27,11 +27,13 @@ type releaseFile struct {
 	Chunks []string `json:"chunk_sha256"`
 }
 
-// manifest describes a release.
+// manifest describes a release, which boots one of a UKI and a kernel with a built-in command line and
+// initramfs.
 type manifest struct {
 	Release         uint64       `json:"release"`
 	Image           releaseFile  `json:"image"`
-	UKI             releaseFile  `json:"uki"`
+	UKI             *releaseFile `json:"uki,omitempty"`
+	Kernel          *releaseFile `json:"kernel,omitempty"`
 	SignedPCRPolicy *releaseFile `json:"signed_pcr_policy,omitempty"`
 }
 
@@ -67,16 +69,26 @@ func requireRelease(release uint64) error {
 	return nil
 }
 
+// requireOneBootFile fails unless a release names one of a UKI and a kernel.
+func requireOneBootFile(uki, kernel bool) error {
+	if uki == kernel {
+		return errors.New("a release takes one of a UKI and a kernel")
+	}
+	return nil
+}
+
 // writeManifest writes the manifest of a release, which the image key then signs.
 func writeManifest(arguments []string) error {
 	flags := flag.NewFlagSet("manifest", flag.ContinueOnError)
 	release := flags.Uint64("release", 0, "The value is the build's release number.")
 	image := flags.String("image", "", "The value is the image from make-image.")
-	uki := flags.String("uki", "", "The value is the Secure Boot signed UKI.")
+	var uki, kernel *string
+	optionalFlag(flags, &uki, "uki", "The value is the Secure Boot signed UKI.")
+	optionalFlag(flags, &kernel, "kernel", "The value is the Secure Boot signed kernel, in place of a UKI.")
 	outputFile := flags.String("output", "", "The value is the manifest to write.")
 	var signedPolicyFile *string
 	optionalFlag(flags, &signedPolicyFile, "signed-pcr-policy", "The value is the file from signed-pcr-policy.")
-	if err := parseFlags(flags, arguments, "signed-pcr-policy"); err != nil {
+	if err := parseFlags(flags, arguments, "signed-pcr-policy", "uki", "kernel"); err != nil {
 		return err
 	}
 	if err := requireRelease(*release); err != nil {
@@ -87,15 +99,21 @@ func writeManifest(arguments []string) error {
 	if releaseManifest.Image, err = describe(*image); err != nil {
 		return err
 	}
-	if releaseManifest.UKI, err = describe(*uki); err != nil {
+	if err := requireOneBootFile(uki != nil, kernel != nil); err != nil {
 		return err
 	}
-	if signedPolicyFile != nil {
-		described, err := describe(*signedPolicyFile)
+	for _, optional := range []struct {
+		file   *string
+		target **releaseFile
+	}{{uki, &releaseManifest.UKI}, {kernel, &releaseManifest.Kernel}, {signedPolicyFile, &releaseManifest.SignedPCRPolicy}} {
+		if optional.file == nil {
+			continue
+		}
+		described, err := describe(*optional.file)
 		if err != nil {
 			return err
 		}
-		releaseManifest.SignedPCRPolicy = &described
+		*optional.target = &described
 	}
 	encoded, err := json.Marshal(releaseManifest)
 	if err != nil {
@@ -153,11 +171,13 @@ func verifyLatest(key *ecdsa.PublicKey, object []byte) (manifest, error) {
 	if err := decoder.Decode(&verified); err != nil {
 		return verified, err
 	}
-	files := []releaseFile{verified.Image, verified.UKI}
-	if verified.SignedPCRPolicy != nil {
-		files = append(files, *verified.SignedPCRPolicy)
+	if err := requireOneBootFile(verified.UKI != nil, verified.Kernel != nil); err != nil {
+		return verified, err
 	}
-	for _, file := range files {
+	for _, file := range []*releaseFile{&verified.Image, verified.UKI, verified.Kernel, verified.SignedPCRPolicy} {
+		if file == nil {
+			continue
+		}
 		if file.Size <= 0 || int64(len(file.Chunks)) != (file.Size+chunkSize-1)/chunkSize {
 			return verified, errors.New("the manifest's chunks must cover its size")
 		}

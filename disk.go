@@ -16,14 +16,23 @@ const mebibyte = 1 << 20
 func writeDisk(arguments []string) (failure error) {
 	flags := flag.NewFlagSet("disk", flag.ContinueOnError)
 	image := flags.String("image", "", "The value is the image from make-image.")
-	uki := flags.String("uki", "", "The value is the image's Secure Boot signed UKI.")
+	var uki, kernel *string
+	optionalFlag(flags, &uki, "uki", "The value is the image's Secure Boot signed UKI.")
+	optionalFlag(flags, &kernel, "kernel", "The value is the image's Secure Boot signed kernel, in place of a UKI.")
 	espMebibytes := flags.Int64("esp-mebibytes", 1024, "The value is the ESP's size.")
 	slotMebibytes := flags.Int64("slot-mebibytes", 4096, "The value is each root slot's size.")
 	outputFile := flags.String("output", "", "The value is the disk file or volume to write.")
 	var signedPolicyFile *string
 	optionalFlag(flags, &signedPolicyFile, "signed-pcr-policy", "The value is the file from signed-pcr-policy.")
-	if err := parseFlags(flags, arguments, "signed-pcr-policy"); err != nil {
+	if err := parseFlags(flags, arguments, "signed-pcr-policy", "uki", "kernel"); err != nil {
 		return err
+	}
+	if err := requireOneBootFile(uki != nil, kernel != nil); err != nil {
+		return err
+	}
+	bootSource := uki
+	if kernel != nil {
+		bootSource = kernel
 	}
 	status, err := os.Stat(*image)
 	if err != nil {
@@ -70,8 +79,8 @@ func writeDisk(arguments []string) (failure error) {
 	}
 	steps := [][]string{
 		{"mmd", "-i", esp, "::/EFI", "::/EFI/BOOT", "::/" + imageDirectory},
-		{"mcopy", "-i", esp, *uki, "::/" + defaultBootFile},
-		{"mcopy", "-i", esp, *uki, "::/" + ukiFile(slotNames[0])},
+		{"mcopy", "-i", esp, *bootSource, "::/" + defaultBootFile},
+		{"mcopy", "-i", esp, *bootSource, "::/" + bootFile(slotNames[0])},
 	}
 	if signedPolicyFile != nil {
 		policy, err := readPCRPolicy(*signedPolicyFile)

@@ -42,7 +42,7 @@ func newKey(t *testing.T) *ecdsa.PrivateKey {
 }
 
 // release puts a release into the bucket through the manifest and latest commands.
-func release(t *testing.T, bucket memory, key *ecdsa.PrivateKey, number uint64, image, uki []byte) {
+func release(t *testing.T, bucket memory, key *ecdsa.PrivateKey, number uint64, image, kernel []byte) {
 	t.Helper()
 	directory := t.TempDir()
 	file := func(name string, content []byte) string {
@@ -54,8 +54,8 @@ func release(t *testing.T, bucket memory, key *ecdsa.PrivateKey, number uint64, 
 		}
 		return path
 	}
-	policy := []byte("policy of " + string(uki))
-	if err := writeManifest([]string{"-release", fmt.Sprint(number), "-image", file("image", image), "-uki", file("uki", uki), "-signed-pcr-policy", file("signed-pcr-policy", policy), "-output", file("manifest", nil)}); err != nil {
+	policy := []byte("policy of " + string(kernel))
+	if err := writeManifest([]string{"-release", fmt.Sprint(number), "-image", file("image", image), "-kernel", file("kernel", kernel), "-signed-pcr-policy", file("signed-pcr-policy", policy), "-output", file("manifest", nil)}); err != nil {
 		t.Fatal(err)
 	}
 	signed, err := os.ReadFile(file("manifest", nil))
@@ -78,7 +78,7 @@ func release(t *testing.T, bucket memory, key *ecdsa.PrivateKey, number uint64, 
 	if bucket[latestObject], err = os.ReadFile(file("latest", nil)); err != nil {
 		t.Fatal(err)
 	}
-	bucket[objectName(number, "image")], bucket[objectName(number, "uki")] = image, uki
+	bucket[objectName(number, "image")], bucket[objectName(number, "kernel")] = image, kernel
 	bucket[objectName(number, "signed-pcr-policy")] = policy
 }
 
@@ -98,7 +98,7 @@ func newInstallation(t *testing.T, passed bool, other *slotEntry) installation {
 	vm := installation{running: 5, runningSlot: "root-b", unusedSlot: "root-a", unusedSlotDevice: slot, esp: directory,
 		espLocation: espLocation{partitionNumber: 1, start: 2048, size: 4096, guid: "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"},
 		variables:   efiVariables(filepath.Join(directory, "variables"))}
-	files := map[string]string{ukiFile("root-b"): "uki 5", defaultBootFile: "uki 4", signedPCRPolicyPath(5): "policy 5"}
+	files := map[string]string{bootFile("root-b"): "kernel 5", defaultBootFile: "kernel 4", signedPCRPolicyPath(5): "policy 5"}
 	order := []uint16{3}
 	if err := vm.writeEntry("root-b", slotEntry{release: 5}); err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func newInstallation(t *testing.T, passed bool, other *slotEntry) installation {
 		if err := vm.writeEntry("root-a", *other); err != nil {
 			t.Fatal(err)
 		}
-		files[ukiFile("root-a")] = "other uki"
+		files[bootFile("root-a")] = "other kernel"
 		files[signedPCRPolicyPath(other.release)] = "other policy"
 	}
 	if passed {
@@ -161,7 +161,7 @@ func fileContent(t *testing.T, vm installation, name string) string {
 func TestInstall(t *testing.T) {
 	key, other := newKey(t), newKey(t)
 	image := bytes.Repeat([]byte("image"), chunkSize/4)
-	uki := []byte("uki")
+	kernel := []byte("kernel")
 	trialNext := []byte{0x00, 0xA0}
 	for _, test := range []struct {
 		name    string
@@ -174,34 +174,34 @@ func TestInstall(t *testing.T) {
 		order   []uint16
 		next    []byte
 		after   *slotEntry
-		uki     string
+		kernel  string
 		written int
 		// policies lists the releases whose signed PCR policy the ESP holds afterward.
 		policies []uint64
 	}{
-		{name: "newer", other: &slotEntry{release: 4}, release: 6, reboot: true, order: []uint16{0xA001, 3}, next: trialNext, after: &slotEntry{6, 2}, uki: "uki", written: len(image), policies: []uint64{5, 6}},
+		{name: "newer", other: &slotEntry{release: 4}, release: 6, reboot: true, order: []uint16{0xA001, 3}, next: trialNext, after: &slotEntry{6, 2}, kernel: "kernel", written: len(image), policies: []uint64{5, 6}},
 		{name: "older", policies: []uint64{5}, release: 4, order: []uint16{0xA001, 0xA000, 3}},
 		{name: "same", policies: []uint64{5}, release: 5, order: []uint16{0xA001, 0xA000, 3}},
-		{name: "running on trial", policies: []uint64{4, 5}, running: true, other: &slotEntry{release: 4}, release: 6, order: []uint16{0xA000, 3}, after: &slotEntry{release: 4}, uki: "other uki"},
-		{name: "failed every boot", policies: []uint64{5, 6}, other: &slotEntry{release: 6}, release: 6, order: []uint16{0xA001, 0xA000, 3}, after: &slotEntry{release: 6}, uki: "other uki"},
-		{name: "back after a failed try", policies: []uint64{5, 6}, other: &slotEntry{6, 2}, release: 6, reboot: true, order: []uint16{0xA001, 0xA000, 3}, next: trialNext, after: &slotEntry{6, 1}, uki: "other uki"},
-		{name: "after a failed release", other: &slotEntry{release: 6}, release: 7, reboot: true, order: []uint16{0xA001, 3}, next: trialNext, after: &slotEntry{7, 2}, uki: "uki", written: len(image), policies: []uint64{5, 7}},
+		{name: "running on trial", policies: []uint64{4, 5}, running: true, other: &slotEntry{release: 4}, release: 6, order: []uint16{0xA000, 3}, after: &slotEntry{release: 4}, kernel: "other kernel"},
+		{name: "failed every boot", policies: []uint64{5, 6}, other: &slotEntry{release: 6}, release: 6, order: []uint16{0xA001, 0xA000, 3}, after: &slotEntry{release: 6}, kernel: "other kernel"},
+		{name: "back after a failed try", policies: []uint64{5, 6}, other: &slotEntry{6, 2}, release: 6, reboot: true, order: []uint16{0xA001, 0xA000, 3}, next: trialNext, after: &slotEntry{6, 1}, kernel: "other kernel"},
+		{name: "after a failed release", other: &slotEntry{release: 6}, release: 7, reboot: true, order: []uint16{0xA001, 3}, next: trialNext, after: &slotEntry{7, 2}, kernel: "kernel", written: len(image), policies: []uint64{5, 7}},
 		{name: "another key", policies: []uint64{4, 5}, other: &slotEntry{release: 4}, release: 6, alter: func(m memory) {
-			release(t, m, other, 6, image, uki)
-		}, failure: "fails to verify", order: []uint16{0xA001, 0xA000, 3}, after: &slotEntry{release: 4}, uki: "other uki"},
+			release(t, m, other, 6, image, kernel)
+		}, failure: "fails to verify", order: []uint16{0xA001, 0xA000, 3}, after: &slotEntry{release: 4}, kernel: "other kernel"},
 		{name: "changed manifest", policies: []uint64{5}, release: 6, alter: func(m memory) {
 			m[latestObject] = bytes.Replace(m[latestObject], []byte(`"release":6`), []byte(`"release":9`), 1)
 		}, failure: "fails to verify", order: []uint16{0xA001, 0xA000, 3}},
 		{name: "changed second chunk", policies: []uint64{5}, other: &slotEntry{release: 4}, release: 6, alter: func(m memory) {
 			m[objectName(6, "image")] = append(bytes.Clone(image[:len(image)-1]), 'X')
 		}, failure: "a chunk 1 whose hash differs", order: []uint16{0xA001, 3}, written: chunkSize},
-		{name: "changed UKI", policies: []uint64{5}, release: 6, alter: func(m memory) {
-			m[objectName(6, "uki")] = []byte("UKI")
+		{name: "changed kernel", policies: []uint64{5}, release: 6, alter: func(m memory) {
+			m[objectName(6, "kernel")] = []byte("KERNEL")
 		}, failure: "a chunk 0 whose hash differs", order: []uint16{0xA001, 3}, written: len(image)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			bucket := memory{}
-			release(t, bucket, key, test.release, image, uki)
+			release(t, bucket, key, test.release, image, kernel)
 			if test.alter != nil {
 				test.alter(bucket)
 			}
@@ -220,8 +220,8 @@ func TestInstall(t *testing.T) {
 			if (after == nil) != (test.after == nil) || after != nil && *after != *test.after {
 				t.Errorf("root-a's entry %+v, want %+v", after, test.after)
 			}
-			if got := fileContent(t, vm, ukiFile("root-a")); got != test.uki {
-				t.Errorf("root-a's UKI %q, want %q", got, test.uki)
+			if got := fileContent(t, vm, bootFile("root-a")); got != test.kernel {
+				t.Errorf("root-a's kernel %q, want %q", got, test.kernel)
 			}
 			for number := uint64(4); number <= 7; number++ {
 				if got := fileContent(t, vm, signedPCRPolicyPath(number)) != ""; got != slices.Contains(test.policies, number) {
@@ -265,7 +265,7 @@ func TestMarkPassed(t *testing.T) {
 			if order, _, _ := state(t, vm); !slices.Equal(order, test.order) {
 				t.Errorf("BootOrder %04X, want %04X", order, test.order)
 			}
-			if got := fileContent(t, vm, defaultBootFile); got != "uki 5" {
+			if got := fileContent(t, vm, defaultBootFile); got != "kernel 5" {
 				t.Errorf("the default boot file holds %q", got)
 			}
 		})
