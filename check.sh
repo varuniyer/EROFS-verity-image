@@ -11,6 +11,7 @@ outside=$(go list -deps -f '{{with .Module}}{{if not .Main}}{{$.ImportPath}}{{en
 go test ./...
 go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 work=$(mktemp -d "${TMPDIR:-/var/tmp}/erofs-verity-image.XXXXXX")
-# The test's container writes files as its own user IDs, which podman's user namespace owns.
-trap 'podman unshare rm -rf "$work"' EXIT
+# The test's container writes files as its own user IDs. Without root, podman's user namespace owns them,
+# and podman unshare enters it. Root owns every file, and podman unshare refuses root.
+trap 'if [ "$(id -u)" = 0 ]; then rm -rf "$work"; else podman unshare rm -rf "$work"; fi' EXIT
 test/vm.sh "$work"
