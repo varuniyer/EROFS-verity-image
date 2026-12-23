@@ -38,21 +38,8 @@ func (u *ukiInputs) flags(flags *flag.FlagSet) {
 
 // further holds the flags that leave the measured sections alone.
 func (u ukiInputs) build(outputFile string, further ...string) error {
-	encoded, err := os.ReadFile(u.verityFile)
+	line, err := releaseCommandLine(u.cmdline, u.verityFile, u.release)
 	if err != nil {
-		return err
-	}
-	var values verity
-	if err := json.Unmarshal(encoded, &values); err != nil {
-		return err
-	}
-	own, err := os.ReadFile(u.cmdline)
-	if err != nil {
-		return err
-	}
-	line := strings.Join(strings.Fields(string(own)), " ") + " " + kernelArguments{release: u.release, verity: values}.String()
-	// The parser refuses a second erofs-verity-image.release or erofs-verity-image.verity among the deployment's own words.
-	if _, err := parseKernelArguments(line); err != nil {
 		return err
 	}
 	arguments := []string{"build", "--linux=" + u.kernel, "--initrd=" + u.initramfs, "--cmdline=" + line,

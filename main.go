@@ -22,6 +22,7 @@ var commands = []struct {
 	{"initramfs", makeInitramfs},
 	{"uki-policy", makeUKIPolicy},
 	{"uki", makeUKI},
+	{"kernel-config", makeKernelConfig},
 	{"disk", writeDisk},
 	{"manifest", writeManifest},
 	{"latest", writeLatest},

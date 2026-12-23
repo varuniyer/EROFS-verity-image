@@ -18,6 +18,12 @@ erofs-verity-image uki-policy "${inputs[@]}" -pcr11-policy policy.json -approved
 erofs-verity-image uki "${inputs[@]}" -pcr11-policy policy.json -signature pcr.signature -output uki.unsigned
 ```
 
+`kernel-config` writes the options that build a release's command line and initramfs into a Linux kernel, and that make that kernel ignore a boot entry's load options and a boot loader's initramfs. The release's UKI takes its command line and initramfs from ukify, apart from this fragment.
+
+```
+erofs-verity-image kernel-config -cmdline cmdline -verity verity.json -release "$release" -initramfs initramfs.cpio.gz -output kernel.config
+```
+
 The build signs `uki.unsigned` for Secure Boot. The image key then signs the manifest with ECDSA and SHA-256, and the upload puts the release's files before `latest`:
 
 ```
