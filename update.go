@@ -27,9 +27,11 @@ type entry struct {
 	triesLeft uint64
 }
 
-// entryStem begins the name of a release's entry. A new release enters the ESP with "+3", which gives systemd-boot
-// three tries of it.
+// entryStem begins the name of a release's entry, before the count of tries that a release on trial has left.
 func entryStem(release uint64) string { return fmt.Sprintf("image-%d", release) }
+
+// trialName is the name under which a new release enters the ESP. The "+3" gives systemd-boot three tries.
+func trialName(release uint64) string { return entryStem(release) + "+3.efi" }
 
 func (e entry) isTrialOf(release uint64) bool { return e.release == release && e.onTrial }
 
@@ -173,7 +175,7 @@ func (i installation) install(source fetcher, key *ecdsa.PublicKey) (bool, error
 	if err := writeFile(source, objectName(newest.Release, "uki"), newest.UKI, partial, os.O_CREATE|os.O_TRUNC); err != nil {
 		return false, errors.Join(err, os.Remove(partial))
 	}
-	if err := os.Rename(partial, filepath.Join(i.esp, entryDirectory, entryStem(newest.Release)+"+3.efi")); err != nil {
+	if err := os.Rename(partial, filepath.Join(i.esp, entryDirectory, trialName(newest.Release))); err != nil {
 		return false, err
 	}
 	syscall.Sync()

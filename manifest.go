@@ -58,6 +58,14 @@ func describe(file string) (releaseFile, error) {
 	}
 }
 
+// requireRelease refuses 0, which parseKernelArguments refuses on the command line too.
+func requireRelease(release uint64) error {
+	if release == 0 {
+		return errors.New("the release starts at 1")
+	}
+	return nil
+}
+
 // writeManifest writes the manifest of a release, which the image key then signs.
 func writeManifest(arguments []string) error {
 	flags := flag.NewFlagSet("manifest", flag.ContinueOnError)
@@ -68,8 +76,8 @@ func writeManifest(arguments []string) error {
 	if err := parseFlags(flags, arguments); err != nil {
 		return err
 	}
-	if *release == 0 {
-		return errors.New("the release starts at 1")
+	if err := requireRelease(*release); err != nil {
+		return err
 	}
 	releaseManifest := manifest{Release: *release}
 	var err error
