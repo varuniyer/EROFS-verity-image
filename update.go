@@ -281,7 +281,7 @@ func withInstallation(action func(installation) error) error {
 	if err != nil {
 		return err
 	}
-	found := installation{running: booted.release, runningSlot: slot.label, esp: runtimeDirectory + "/esp",
+	found := installation{running: booted.release, runningSlot: slot.label, esp: espDirectory,
 		variables: runtimeDirectory + "/efivars"}
 	for _, name := range slotNames {
 		if name == slot.label {
@@ -293,9 +293,9 @@ func withInstallation(action func(installation) error) error {
 		}
 		found.unusedSlot, found.unusedSlotDevice = name, unused.devicePath
 	}
-	esp, exists, err := onDisk(partitions, slot.diskName, "esp")
-	if err != nil || !exists {
-		return errors.Join(err, fmt.Errorf("%s lacks a partition named esp", slot.diskName))
+	esp, err := espPartition(partitions, slot.diskName)
+	if err != nil {
+		return err
 	}
 	table, err := readPartitionTable("/dev/" + slot.diskName)
 	if err != nil {
@@ -306,13 +306,30 @@ func withInstallation(action func(installation) error) error {
 			found.espLocation = espLocation{partitionNumber: uint32(index + 1), start: uint64(listed.Start), size: uint64(listed.Size), guid: listed.UUID}
 		}
 	}
-	if err := mount(esp.devicePath, found.esp, "vfat", noExecution, "umask=077"); err != nil {
+	return withESP(esp, func() error {
+		if err := mount("efivarfs", string(found.variables), "efivarfs", noExecution, ""); err != nil {
+			return err
+		}
+		return errors.Join(action(found), syscall.Unmount(string(found.variables), 0))
+	})
+}
+
+// espDirectory is where the commands mount the ESP.
+const espDirectory = runtimeDirectory + "/esp"
+
+func espPartition(partitions []partition, disk string) (partition, error) {
+	esp, exists, err := onDisk(partitions, disk, "esp")
+	if err != nil || !exists {
+		return partition{}, errors.Join(err, fmt.Errorf("%s lacks a partition named esp", disk))
+	}
+	return esp, nil
+}
+
+func withESP(esp partition, action func() error) error {
+	if err := mount(esp.devicePath, espDirectory, "vfat", noExecution, "umask=077"); err != nil {
 		return err
 	}
-	if err := mount("efivarfs", string(found.variables), "efivarfs", noExecution, ""); err != nil {
-		return errors.Join(err, syscall.Unmount(found.esp, 0))
-	}
-	return errors.Join(action(found), syscall.Unmount(string(found.variables), 0), syscall.Unmount(found.esp, 0))
+	return errors.Join(action(), syscall.Unmount(espDirectory, 0))
 }
 
 func update(arguments []string) error {

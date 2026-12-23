@@ -2,7 +2,7 @@
 
 The build supplies a tree, a kernel with its module directory, a release number, and three keys: the Secure Boot key, an RSA PCR key, and an ECDSA P-256 image key. Each signature is made outside `erofs-verity-image`, so the keys can stay in KMS.
 
-The tree holds `/etc/erofs-verity-image/image.pub`, `/etc/erofs-verity-image/config.json` (see [On the VM](vm.md)), the `erofs-verity-image` binary, and the empty directories `/dev`, `/proc`, `/sys`, `/run`, `/tmp`, and `/var`.
+The tree holds `/etc/erofs-verity-image/image.pub` and `pcr.pub`, the PCR key's public half, `/etc/erofs-verity-image/config.json` (see [On the VM](vm.md)), the `erofs-verity-image` binary, and the empty directories `/dev`, `/proc`, `/sys`, `/run`, `/tmp`, and `/var`.
 
 ```
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o erofs-verity-image .
@@ -24,7 +24,7 @@ erofs-verity-image uki "${inputs[@]}" -pcr11-policy policy.json -signature pcr.s
 erofs-verity-image kernel-config -cmdline cmdline -verity verity.json -release "$release" -initramfs initramfs.cpio.gz -output kernel.config
 ```
 
-`pcr-policy` takes such a kernel after its Secure Boot signing. It reads the kernel's config from the signed file and refuses a kernel that takes a command line, parameter, initramfs, or ACPI table from outside it. The policy that the PCR key signs holds PCR 4, which the firmware extends with the kernel's Authenticode hash before the kernel runs, after 0 to 7 failed boot options, and bounds the release counter. `manifest` and `disk` take the result as `-signed-pcr-policy`, which is optional, and the bucket holds it as `releases/$release/signed-pcr-policy`. `unlock-var` takes a UKI's policy alone.
+`pcr-policy` takes such a kernel after its Secure Boot signing. It reads the kernel's config from the signed file and refuses a kernel that takes a command line, parameter, initramfs, or ACPI table from outside it. The policy that the PCR key signs holds PCR 4, which the firmware extends with the kernel's Authenticode hash before the kernel runs, after 0 to 7 failed boot options, and bounds the release counter. `manifest` and `disk` take the result as `-signed-pcr-policy`, which is optional, and the bucket holds it as `releases/$release/signed-pcr-policy`. `unlock-var` uses it for a kernel without systemd-stub, and then reads `pcr.pub` from the tree's `/etc/erofs-verity-image`. That boot takes firmware that measures EDK2's events into PCR 4.
 
 ```
 erofs-verity-image pcr-policy -kernel kernel -pcr-policy kernel-policy.json -approved-policy kernel-approved

@@ -98,6 +98,10 @@ func switchRoot() error {
 	}
 	for _, name := range []string{pcrSignatureFile, pcrPublicKeyFile} {
 		content, err := os.ReadFile("/.extra/" + name)
+		// A kernel without systemd-stub leaves /.extra absent, and unlock-var then reads the ESP.
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return err
 		}

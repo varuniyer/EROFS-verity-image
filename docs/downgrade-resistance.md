@@ -9,6 +9,8 @@ Each build takes a release number higher than every earlier one. The VM's TPM ho
 
 `/var`'s volume key is a sealed object that the TPM keeps at the persistent handle `0x81000100`. Its policy accepts any policy that the PCR key signed, and requires PCR 7 and PCR 12 to hold what they held at the first boot. `erofs-verity-image unlock-var` satisfies the signed policy and unseals the key. After a boot check passes, `boot-check` raises the counter to the running release. The TPM then refuses the key to every older release, whatever code that release runs: its own signature bounds the counter below the present count, and another release's signature names another PCR 11.
 
+A kernel without systemd-stub takes another first condition (see [Building a Release](building.md)).
+
 The signed policy holds the counter's TPM name, which covers its type, so an ordinary NV index at the same handle satisfies the policies of other TPM objects alone.
 
 ## Locked Hierarchies

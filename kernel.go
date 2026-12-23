@@ -169,10 +169,9 @@ func releasePolicy(kernel []byte) (pcrPolicy, error) {
 	attempt := extendWith(extendWith(make([]byte, sha256.Size), calling), "\x00\x00\x00\x00")
 	for range policyBranches {
 		branch := binary.BigEndian.AppendUint32(make([]byte, sha256.Size), 0x0000017F) // TPM_CC_PolicyPCR
-		// The selection is one bank, SHA-256, with a bitmap of 3 bytes that names PCR 4.
 		branch = binary.BigEndian.AppendUint32(branch, 1)
 		branch = binary.BigEndian.AppendUint16(branch, tpmAlgorithmSHA256)
-		branch = append(branch, 3, 1<<4, 0, 0)
+		branch = append(branch, 3, 1<<bootPCR, 0, 0)
 		policy.Branches = append(policy.Branches, sha256Of(branch, sha256Of(extendWith(sha256Of(attempt, digest), unlockPhase))))
 		attempt = extendWith(extendWith(attempt, returning), calling)
 	}

@@ -16,6 +16,9 @@ const (
 	tpmAlgorithmSHA256 = 0x000B
 )
 
+// bootPCR is the register that the firmware extends with the hash of each image it starts, before the image runs.
+const bootPCR = 4
+
 // unlockPhase is the word that unlock-var extends a PCR with before it unseals, and the one phase that the PCR
 // key's signature covers.
 const unlockPhase = "enter-initrd"

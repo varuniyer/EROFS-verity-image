@@ -22,7 +22,7 @@ The keys `endpoint` and `metadata` replace the bucket's and IMDS's addresses, wh
 
 - The kernel takes `dm_mod`, `dm_crypt`, `vfat`, `nls_cp437`, `nls_ascii`, `efivarfs`, and the filesystem of `/var` from the deployment's own module loading, and `nvme`, `dm-verity`, `erofs`, and `overlay` from the initramfs.
 - The commands run `tpm2-tools`, `cryptsetup`, `dmsetup`, `mkfs.ext4`, `sfdisk`, and `partx`.
-- The UKI's systemd-stub supplies the PCR signature and public key.
+- A UKI's systemd-stub supplies the PCR signature and public key.
 - The firmware keeps non-volatile UEFI variables across reboots and honors `BootNext`. `boot-check` and `update` mount the ESP and efivarfs under `/run/erofs-verity-image`.
 
 `erofs-verity-image` calls IMDS and S3 itself and signs each S3 request with SigV4, so the session credentials stay in its memory. It connects directly, returns a redirect as the answer, and verifies S3's TLS certificate against the CA bundle under the image's `/etc/pki`. It resolves S3's name through `/etc/hosts` and the servers in `/etc/resolv.conf`.

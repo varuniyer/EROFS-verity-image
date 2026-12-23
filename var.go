@@ -16,7 +16,7 @@ import (
 )
 
 // sealedPCRs are the registers that the sealed key holds by value: the Secure Boot state and certificate, and
-// what a boot passes to the UKI from outside it.
+// what a boot loader passes to a kernel from outside it.
 const sealedPCRs = "sha256:7,12"
 
 // sealedKeyHandle is the persistent handle of /var's volume key. The TPM holds the key, apart from the disk, and
@@ -28,8 +28,18 @@ const (
 	volumeKeySize = 64
 )
 
-func extendPCR11(word string) error {
-	_, err := tpm(nil, "pcrextend", fmt.Sprintf("11:sha256=%x", sha256.Sum256([]byte(word))))
+// unlockPolicy is what one boot unseals /var's key with. A UKI's systemd-stub measures the UKI into PCR 11 and
+// supplies the policy. Another kernel takes PCR 4 and the files of the ESP and the root, with PolicyOR branches.
+type unlockPolicy struct {
+	pcr       int
+	publicKey string
+	approved  []byte
+	signature []byte
+	branches  [][]byte
+}
+
+func extendPCR(pcr int, word string) error {
+	_, err := tpm(nil, "pcrextend", fmt.Sprintf("%d:sha256=%x", pcr, sha256.Sum256([]byte(word))))
 	return err
 }
 
@@ -87,9 +97,9 @@ func defineCounter() error {
 
 // loadPCRKey loads the PCR key's public half and returns its context and name files. The sealed key's
 // policy holds the name, which covers the attributes, so every release states them the same.
-func loadPCRKey(directory string) (context, name string, err error) {
+func loadPCRKey(directory, publicKey string) (context, name string, err error) {
 	context, name = filepath.Join(directory, "key.context"), filepath.Join(directory, "key.name")
-	_, err = tpm(nil, "loadexternal", "-C", "o", "-G", "rsa", "-g", "sha256", "-a", "userwithauth|sign", "-u", filepath.Join(runtimeDirectory, pcrPublicKeyFile), "-c", context, "-n", name)
+	_, err = tpm(nil, "loadexternal", "-C", "o", "-G", "rsa", "-g", "sha256", "-a", "userwithauth|sign", "-u", publicKey, "-c", context, "-n", name)
 	return context, name, err
 }
 
@@ -99,8 +109,8 @@ func filesIn(directory string) func(name string) string {
 
 // sealKey seals the volume key under two conditions: a policy that the PCR key signed, and PCR 7 and 12 as
 // they are now, and keeps the sealed object in the TPM.
-func sealKey(directory string, key []byte) error {
-	_, name, err := loadPCRKey(directory)
+func sealKey(directory, publicKey string, key []byte) error {
+	_, name, err := loadPCRKey(directory, publicKey)
 	if err != nil {
 		return err
 	}
@@ -135,44 +145,44 @@ func sealKey(directory string, key []byte) error {
 	return nil
 }
 
-// unsealKey has the TPM release the volume key. The TPM refuses unless the running UKI's PCR 11, the counter,
-// and the signature agree, and PCR 7 and 12 hold what they held at the first boot.
-func unsealKey(directory string, release uint64) ([]byte, error) {
-	section, err := os.ReadFile(filepath.Join(runtimeDirectory, pcrSignatureFile))
-	if err != nil {
-		return nil, err
-	}
-	var policy pcrPolicy
-	if err := json.Unmarshal([]byte(strings.TrimRight(string(section), "\x00")), &policy); err != nil {
-		return nil, err
-	}
-	approved, err := approvedPCR11Policy(policy.PCR11, release)
-	if err != nil {
-		return nil, err
-	}
+// unsealKey has the TPM release the volume key. The TPM refuses unless the policy's PCR, the counter, and the
+// signature agree, and PCR 7 and 12 hold what they held at the first boot.
+func unsealKey(directory string, release uint64, policy unlockPolicy) ([]byte, error) {
 	file := filesIn(directory)
 	for name, content := range map[string][]byte{
-		"approved.policy": approved,
-		"signature":       policy.Signature,
+		"approved.policy": policy.approved,
+		"signature":       policy.signature,
 		"release":         binary.BigEndian.AppendUint64(nil, release),
 	} {
 		if err := os.WriteFile(file(name), content, 0o600); err != nil {
 			return nil, err
 		}
 	}
-	context, name, err := loadPCRKey(directory)
+	context, name, err := loadPCRKey(directory, policy.publicKey)
 	if err != nil {
 		return nil, err
 	}
 	session := file("session")
-	for _, step := range [][]string{
+	steps := [][]string{
 		{"verifysignature", "-c", context, "-g", "sha256", "-m", file("approved.policy"), "-s", file("signature"), "-f", "rsassa", "-t", file("ticket")},
 		{"startauthsession", "--policy-session", "-S", session},
-		{"policypcr", "-S", session, "-l", "sha256:11"},
+		{"policypcr", "-S", session, "-l", fmt.Sprintf("sha256:%d", policy.pcr)},
+	}
+	if policy.branches != nil {
+		var branches []string
+		for index, branch := range policy.branches {
+			branches = append(branches, file(fmt.Sprintf("branch-%d", index)))
+			if err := os.WriteFile(branches[index], branch, 0o600); err != nil {
+				return nil, err
+			}
+		}
+		steps = append(steps, []string{"policyor", "-S", session, "sha256:" + strings.Join(branches, ",")})
+	}
+	for _, step := range append(steps, [][]string{
 		{"policynv", "-S", session, "-C", counterHandle, "-i", file("release"), counterHandle, "ule"},
 		{"policyauthorize", "-S", session, "-i", file("approved.policy"), "-n", name, "-t", file("ticket")},
 		{"policypcr", "-S", session, "-l", sealedPCRs},
-	} {
+	}...) {
 		if _, err := tpm(nil, step[0], step[1:]...); err != nil {
 			return nil, err
 		}
@@ -258,7 +268,7 @@ func varPartition(disk string) (string, error) {
 
 // createVar makes an empty encrypted /var under a new key and seals the key. Every earlier content of the
 // partition is lost, so a boot that stops before the seal starts over.
-func createVar(directory, disk string, release uint64) error {
+func createVar(directory, publicKey, disk string, release uint64) error {
 	if err := defineCounter(); err != nil {
 		return err
 	}
@@ -289,7 +299,7 @@ func createVar(directory, disk string, release uint64) error {
 	if _, err := run(nil, "cryptsetup", "close", "var"); err != nil {
 		return err
 	}
-	return sealKey(directory, key)
+	return sealKey(directory, publicKey, key)
 }
 
 // checkCipher fails unless the active mapping is one crypt target with the cipher. The LUKS2 header on the disk
@@ -324,6 +334,38 @@ func unlockVar(arguments []string) (failure error) {
 		return err
 	}
 	defer os.RemoveAll(directory)
+	// Either policy is untrusted until the TPM verifies its signature.
+	var policy unlockPolicy
+	section, err := os.ReadFile(filepath.Join(runtimeDirectory, pcrSignatureFile))
+	switch {
+	case err == nil:
+		var signed pcrPolicy
+		if err := json.Unmarshal([]byte(strings.TrimRight(string(section), "\x00")), &signed); err != nil {
+			return err
+		}
+		policy = unlockPolicy{pcr: 11, publicKey: filepath.Join(runtimeDirectory, pcrPublicKeyFile), signature: signed.Signature}
+		if policy.approved, err = approvedPCR11Policy(signed.PCR11, booted.release); err != nil {
+			return err
+		}
+	case errors.Is(err, os.ErrNotExist):
+		esp, err := espPartition(partitions, slot.diskName)
+		if err != nil {
+			return err
+		}
+		var signed pcrPolicy
+		if err := withESP(esp, func() error {
+			signed, err = readPCRPolicy(filepath.Join(espDirectory, signedPCRPolicyPath(booted.release)))
+			return err
+		}); err != nil {
+			return err
+		}
+		policy = unlockPolicy{pcr: bootPCR, publicKey: configurationDirectory + "/pcr.pub", signature: signed.Signature, branches: signed.Branches}
+		if policy.approved, err = approvedPolicy(signed.Branches, booted.release); err != nil {
+			return err
+		}
+	default:
+		return err
+	}
 	if err := lockHierarchy("lockout"); err != nil {
 		return err
 	}
@@ -332,7 +374,7 @@ func unlockVar(arguments []string) (failure error) {
 		return err
 	}
 	if !sealed {
-		if err := createVar(directory, slot.diskName, booted.release); err != nil {
+		if err := createVar(directory, policy.publicKey, slot.diskName, booted.release); err != nil {
 			return err
 		}
 	}
@@ -343,12 +385,12 @@ func unlockVar(arguments []string) (failure error) {
 	if err != nil {
 		return err
 	}
-	if err := extendPCR11(unlockPhase); err != nil {
+	if err := extendPCR(policy.pcr, unlockPhase); err != nil {
 		return err
 	}
-	// Extending PCR 11 with sysinit ends the signed phase for every later process, whether or not the unlock succeeds.
-	defer func() { failure = errors.Join(failure, extendPCR11("sysinit")) }()
-	key, err := unsealKey(directory, booted.release)
+	// Extending the PCR with sysinit ends the signed phase for every later process, whether or not the unlock succeeds.
+	defer func() { failure = errors.Join(failure, extendPCR(policy.pcr, "sysinit")) }()
+	key, err := unsealKey(directory, booted.release, policy)
 	if err != nil {
 		return err
 	}
