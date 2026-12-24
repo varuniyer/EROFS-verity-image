@@ -1,13 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
-	"strings"
 )
 
 // blockSize is the data and hash block size of the image's dm-verity tree and of its EROFS filesystem.
@@ -33,40 +33,47 @@ func makeImage(arguments []string) error {
 		return err
 	}
 	// A fixed time and UUID leave the filesystem's bytes to the tree alone.
-	mkfs := []string{"-zlz4hc", "-T0", "-U", "00000000-0000-0000-0000-000000000000"}
+	mkfs := []string{"-zdeflate,9", "-T0", "-U", "00000000-0000-0000-0000-000000000000"}
 	if fileContexts != nil {
 		mkfs = append(mkfs, "--file-contexts="+*fileContexts)
 	}
 	if _, err := run(nil, "mkfs.erofs", append(mkfs, *outputFile, *root)...); err != nil {
 		return err
 	}
-	status, err := os.Stat(*outputFile)
+	values, err := appendHashTree(*outputFile)
 	if err != nil {
 		return err
-	}
-	if status.Size()%blockSize != 0 {
-		return fmt.Errorf("the filesystem's size %d must be a multiple of %d", status.Size(), blockSize)
-	}
-	salt := make([]byte, 32)
-	rand.Read(salt)
-	values := verity{DataBlocks: uint64(status.Size() / blockSize), Salt: hex.EncodeToString(salt)}
-	report, err := run(nil, "veritysetup", "format", "--no-superblock", fmt.Sprintf("--data-blocks=%d", values.DataBlocks),
-		fmt.Sprintf("--hash-offset=%d", status.Size()), fmt.Sprintf("--data-block-size=%d", blockSize),
-		fmt.Sprintf("--hash-block-size=%d", blockSize), "--salt="+values.Salt, *outputFile, *outputFile)
-	if err != nil {
-		return err
-	}
-	for _, line := range strings.Split(string(report), "\n") {
-		if value, found := strings.CutPrefix(line, "Root hash:"); found {
-			values.RootHash = strings.TrimSpace(value)
-		}
-	}
-	if len(values.RootHash) != 64 {
-		return fmt.Errorf("veritysetup format's report lacks a root hash: %s", report)
 	}
 	encoded, err := json.Marshal(values)
 	if err != nil {
 		return err
 	}
 	return os.WriteFile(*verityFile, encoded, 0o644)
+}
+
+// appendHashTree writes the file's hash tree after its blocks, under a new salt.
+func appendHashTree(path string) (verity, error) {
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return verity{}, err
+	}
+	defer file.Close()
+	status, err := file.Stat()
+	if err != nil {
+		return verity{}, err
+	}
+	if status.Size()%blockSize != 0 {
+		return verity{}, fmt.Errorf("the filesystem's size %d must be a multiple of %d", status.Size(), blockSize)
+	}
+	salt := make([]byte, 32)
+	rand.Read(salt)
+	blocks := uint64(status.Size() / blockSize)
+	tree, root, err := hashTree(bufio.NewReaderSize(file, 1<<20), blocks, salt)
+	if err != nil {
+		return verity{}, err
+	}
+	if _, err := file.WriteAt(tree, status.Size()); err != nil {
+		return verity{}, err
+	}
+	return verity{DataBlocks: blocks, Salt: hex.EncodeToString(salt), RootHash: hex.EncodeToString(root)}, file.Close()
 }

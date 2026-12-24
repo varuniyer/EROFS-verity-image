@@ -2,7 +2,7 @@
 # each release. Its own /usr is also the tree the test's images are made from, with the kernel's modules and the
 # programs that erofs-verity-image runs on the VM.
 FROM registry.fedoraproject.org/fedora:45
-RUN ["dnf", "install", "-y", "--setopt=install_weak_deps=False", "erofs-utils", "veritysetup", "cryptsetup", "device-mapper", "tpm2-tools", "dosfstools", "mtools", \
+RUN ["dnf", "install", "-y", "--setopt=install_weak_deps=False", "erofs-utils", "cryptsetup", "device-mapper", "tpm2-tools", "dosfstools", "mtools", \
      "util-linux", "e2fsprogs", "kmod", "iproute", "xz", "openssl", "sbsigntools", "python3-virt-firmware", "qemu-system-aarch64-core", "edk2-aarch64", \
      "qemu-device-uefi-vars", "swtpm", "gcc", "make", "flex", "bison", "bc", "openssl-devel", "elfutils-libelf-devel", "perl-interpreter", "gnupg2", "diffutils", \
      "findutils", "cpio"]
