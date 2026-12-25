@@ -82,9 +82,9 @@ func release(t *testing.T, bucket memory, key *ecdsa.PrivateKey, number uint64, 
 	bucket[objectName(number, "signed-pcr-policy")] = policy
 }
 
-// newInstallation is a VM that runs release 5 from root-b. passed puts root-b's entry first in BootOrder, and
-// other describes root-a's entry, which is absent for nil.
-func newInstallation(t *testing.T, passed bool, other *slotEntry) installation {
+// newInstallation is a VM that runs release 5 from root-b. other is the release in root-a, whose entry follows
+// root-b's in BootOrder, and 0 leaves root-a empty.
+func newInstallation(t *testing.T, other uint64) installation {
 	directory := t.TempDir()
 	for _, name := range []string{imageDirectory, "EFI/BOOT", "variables"} {
 		if err := os.MkdirAll(filepath.Join(directory, name), 0o755); err != nil {
@@ -98,22 +98,23 @@ func newInstallation(t *testing.T, passed bool, other *slotEntry) installation {
 	vm := installation{running: 5, runningSlot: "root-b", unusedSlot: "root-a", unusedSlotDevice: slot, esp: directory,
 		espLocation: espLocation{number: 1, start: 2048, size: 4096, guid: "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"},
 		variables:   efiVariables(filepath.Join(directory, "variables"))}
-	files := map[string]string{kernelFile("root-b"): "kernel 5", defaultBootFile: "kernel 4", signedPCRPolicyPath(5): "policy 5"}
-	order := []uint16{3}
-	if err := vm.writeEntry("root-b", slotEntry{release: 5}); err != nil {
-		t.Fatal(err)
+	files := map[string]string{kernelFile("root-b"): "kernel 5", defaultBootFile: "kernel 5", signedPCRPolicyPath(5): "policy 5"}
+	order := []uint16{0xA001, 3}
+	entries := map[string]uint64{"root-b": 5}
+	if other != 0 {
+		entries["root-a"] = other
+		order = []uint16{0xA001, 0xA000, 3}
+		files[kernelFile("root-a")] = "other kernel"
+		files[signedPCRPolicyPath(other)] = "other policy"
 	}
-	if other != nil {
-		if err := vm.writeEntry("root-a", *other); err != nil {
+	for name, number := range entries {
+		option, err := slotEntry{release: number}.loadOption(vm.espLocation, kernelFile(name))
+		if err != nil {
 			t.Fatal(err)
 		}
-		files[kernelFile("root-a")] = "other kernel"
-		files[signedPCRPolicyPath(other.release)] = "other policy"
-	}
-	if passed {
-		order = []uint16{0xA001, 0xA000, 3}
-	} else if other != nil {
-		order = []uint16{0xA000, 3}
+		if err := vm.variables.write(entryVariable(name), option); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := vm.variables.setBootOrder(order); err != nil {
 		t.Fatal(err)
@@ -124,26 +125,6 @@ func newInstallation(t *testing.T, passed bool, other *slotEntry) installation {
 		}
 	}
 	return vm
-}
-
-// state returns what the firmware reads: BootOrder, BootNext, and root-a's entry.
-func state(t *testing.T, vm installation) (order []uint16, next []byte, other *slotEntry) {
-	t.Helper()
-	order, err := vm.variables.bootOrder()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if next, _, err = vm.variables.read("BootNext"); err != nil {
-		t.Fatal(err)
-	}
-	entry, exists, err := vm.entry("root-a")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if exists {
-		other = &entry
-	}
-	return order, next, other
 }
 
 func fileContent(t *testing.T, vm installation, name string) string {
@@ -162,42 +143,38 @@ func TestInstall(t *testing.T) {
 	key, other := newKey(t), newKey(t)
 	image := bytes.Repeat([]byte("image"), chunkSize/4)
 	kernel := []byte("kernel")
-	trialNext := []byte{0x00, 0xA0}
-	// A case's policies are the releases whose signed PCR policy the ESP holds afterward.
+	// A case's slots are the slot entries that exist afterward, and its policies are the releases whose signed PCR
+	// policy the ESP holds afterward.
 	for _, test := range []struct {
-		name     string
-		running  bool // whether the running release is still on trial
-		other    *slotEntry
-		release  uint64
-		alter    func(memory)
-		reboot   bool
-		failure  string
-		order    []uint16
-		next     []byte
-		after    *slotEntry
-		kernel   string
-		written  int
-		policies []uint64
+		name      string
+		other     uint64
+		release   uint64
+		alter     func(memory)
+		installed bool
+		failure   string
+		order     []uint16
+		slots     []string
+		kernel    string
+		written   int
+		policies  []uint64
 	}{
-		{name: "newer", other: &slotEntry{release: 4}, release: 6, reboot: true, order: []uint16{0xA001, 3}, next: trialNext, after: &slotEntry{6, 2}, kernel: "kernel", written: len(image), policies: []uint64{5, 6}},
-		{name: "older", policies: []uint64{5}, release: 4, order: []uint16{0xA001, 0xA000, 3}},
-		{name: "same", policies: []uint64{5}, release: 5, order: []uint16{0xA001, 0xA000, 3}},
-		{name: "running on trial", policies: []uint64{4, 5}, running: true, other: &slotEntry{release: 4}, release: 6, order: []uint16{0xA000, 3}, after: &slotEntry{release: 4}, kernel: "other kernel"},
-		{name: "failed every boot", policies: []uint64{5, 6}, other: &slotEntry{release: 6}, release: 6, order: []uint16{0xA001, 0xA000, 3}, after: &slotEntry{release: 6}, kernel: "other kernel"},
-		{name: "back after a failed try", policies: []uint64{5, 6}, other: &slotEntry{6, 2}, release: 6, reboot: true, order: []uint16{0xA001, 0xA000, 3}, next: trialNext, after: &slotEntry{6, 1}, kernel: "other kernel"},
-		{name: "after a failed release", other: &slotEntry{release: 6}, release: 7, reboot: true, order: []uint16{0xA001, 3}, next: trialNext, after: &slotEntry{7, 2}, kernel: "kernel", written: len(image), policies: []uint64{5, 7}},
-		{name: "another key", policies: []uint64{4, 5}, other: &slotEntry{release: 4}, release: 6, alter: func(m memory) {
+		{name: "newer", other: 4, release: 6, installed: true, order: []uint16{0xA000, 3}, slots: []string{"root-a"}, kernel: "kernel", written: len(image), policies: []uint64{5, 6}},
+		{name: "first update", release: 6, installed: true, order: []uint16{0xA000, 3}, slots: []string{"root-a"}, kernel: "kernel", written: len(image), policies: []uint64{5, 6}},
+		{name: "installed before", other: 6, release: 6, installed: true, order: []uint16{0xA000, 3}, slots: []string{"root-a"}, kernel: "kernel", written: len(image), policies: []uint64{5, 6}},
+		{name: "older", release: 4, order: []uint16{0xA001, 3}, slots: []string{"root-b"}, policies: []uint64{5}},
+		{name: "same", release: 5, order: []uint16{0xA001, 3}, slots: []string{"root-b"}, policies: []uint64{5}},
+		{name: "another key", other: 4, release: 6, alter: func(m memory) {
 			release(t, m, other, 6, image, kernel)
-		}, failure: "fails to verify", order: []uint16{0xA001, 0xA000, 3}, after: &slotEntry{release: 4}, kernel: "other kernel"},
-		{name: "changed manifest", policies: []uint64{5}, release: 6, alter: func(m memory) {
+		}, failure: "fails to verify", order: []uint16{0xA001, 0xA000, 3}, slots: []string{"root-a", "root-b"}, kernel: "other kernel", policies: []uint64{4, 5}},
+		{name: "changed manifest", release: 6, alter: func(m memory) {
 			m[latestObject] = bytes.Replace(m[latestObject], []byte(`"release":6`), []byte(`"release":9`), 1)
-		}, failure: "fails to verify", order: []uint16{0xA001, 0xA000, 3}},
-		{name: "changed second chunk", policies: []uint64{5}, other: &slotEntry{release: 4}, release: 6, alter: func(m memory) {
+		}, failure: "fails to verify", order: []uint16{0xA001, 3}, slots: []string{"root-b"}, policies: []uint64{5}},
+		{name: "changed second chunk", other: 4, release: 6, alter: func(m memory) {
 			m[objectName(6, "image")] = append(bytes.Clone(image[:len(image)-1]), 'X')
-		}, failure: "a chunk 1 whose hash differs", order: []uint16{0xA001, 3}, written: chunkSize},
-		{name: "changed kernel", policies: []uint64{5, 6}, release: 6, alter: func(m memory) {
+		}, failure: "a chunk 1 whose hash differs", order: []uint16{0xA001, 3}, slots: []string{"root-b"}, written: chunkSize, policies: []uint64{5}},
+		{name: "changed kernel", release: 6, alter: func(m memory) {
 			m[objectName(6, "kernel")] = []byte("KERNEL")
-		}, failure: "a chunk 0 whose hash differs", order: []uint16{0xA001, 3}, written: len(image)},
+		}, failure: "a chunk 0 whose hash differs", order: []uint16{0xA001, 3}, slots: []string{"root-b"}, written: len(image), policies: []uint64{5, 6}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			bucket := memory{}
@@ -205,23 +182,41 @@ func TestInstall(t *testing.T) {
 			if test.alter != nil {
 				test.alter(bucket)
 			}
-			vm := newInstallation(t, !test.running, test.other)
-			reboot, err := vm.install(bucket, &key.PublicKey)
+			vm := newInstallation(t, test.other)
+			installed, err := vm.install(bucket, &key.PublicKey)
 			if test.failure == "" && err != nil || test.failure != "" && (err == nil || !strings.Contains(err.Error(), test.failure)) {
 				t.Fatalf("error %v, want %q", err, test.failure)
 			}
-			if reboot != test.reboot {
-				t.Errorf("reboot %v", reboot)
+			if installed != test.installed {
+				t.Errorf("installed %v", installed)
 			}
-			order, next, after := state(t, vm)
-			if !slices.Equal(order, test.order) || !bytes.Equal(next, test.next) {
-				t.Errorf("BootOrder %04X and BootNext %x, want %04X and %x", order, next, test.order, test.next)
+			order, err := vm.variables.bootOrder()
+			if err != nil {
+				t.Fatal(err)
 			}
-			if (after == nil) != (test.after == nil) || after != nil && *after != *test.after {
-				t.Errorf("root-a's entry %+v, want %+v", after, test.after)
+			if !slices.Equal(order, test.order) {
+				t.Errorf("BootOrder %04X, want %04X", order, test.order)
+			}
+			var slots []string
+			for _, name := range slotNames {
+				if _, exists, err := vm.variables.read(entryVariable(name)); err != nil {
+					t.Fatal(err)
+				} else if exists {
+					slots = append(slots, name)
+				}
+			}
+			if !slices.Equal(slots, test.slots) {
+				t.Errorf("entries of %v, want %v", slots, test.slots)
 			}
 			if got := fileContent(t, vm, kernelFile("root-a")); got != test.kernel {
 				t.Errorf("root-a's kernel %q, want %q", got, test.kernel)
+			}
+			booted := "kernel 5"
+			if test.installed {
+				booted = "kernel"
+			}
+			if got := fileContent(t, vm, defaultBootFile); got != booted {
+				t.Errorf("the default boot file holds %q, want %q", got, booted)
 			}
 			for number := uint64(4); number <= 7; number++ {
 				if got := fileContent(t, vm, signedPCRPolicyPath(number)) != ""; got != slices.Contains(test.policies, number) {
@@ -236,37 +231,6 @@ func TestInstall(t *testing.T) {
 			copy(want, image[:test.written])
 			if !bytes.Equal(slot, want) {
 				t.Errorf("the slot holds other bytes than the first %d of the image over its old content", test.written)
-			}
-		})
-	}
-}
-
-func TestMarkPassed(t *testing.T) {
-	for _, test := range []struct {
-		name  string
-		other *slotEntry
-		order []uint16
-	}{
-		{name: "first release", order: []uint16{0xA001, 3}},
-		{name: "older release kept", other: &slotEntry{release: 4}, order: []uint16{0xA001, 0xA000, 3}},
-		{name: "newer release left out", other: &slotEntry{6, 1}, order: []uint16{0xA001, 3}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			vm := newInstallation(t, false, test.other)
-			if onTrial, err := vm.onTrial(); err != nil || !onTrial {
-				t.Fatalf("on trial %v, %v", onTrial, err)
-			}
-			if err := vm.markPassed(); err != nil {
-				t.Fatal(err)
-			}
-			if onTrial, err := vm.onTrial(); err != nil || onTrial {
-				t.Errorf("on trial %v after markPassed, %v", onTrial, err)
-			}
-			if order, _, _ := state(t, vm); !slices.Equal(order, test.order) {
-				t.Errorf("BootOrder %04X, want %04X", order, test.order)
-			}
-			if got := fileContent(t, vm, defaultBootFile); got != "kernel 5" {
-				t.Errorf("the default boot file holds %q", got)
 			}
 		})
 	}

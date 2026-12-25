@@ -1,5 +1,5 @@
 // Command scenario runs inside the test container, as test/vm starts it, in /work. It builds releases with
-// erofs-verity-image, boots them in QEMU, and checks updates, fallback, and downgrade refusal.
+// erofs-verity-image, boots them in QEMU, and checks updates and downgrade refusal.
 package main
 
 import (
@@ -283,10 +283,6 @@ func boot(seconds int) {
 		check(err)
 	}
 	console = read(consoleLog)
-	// A boot that left /var locked fails its boot check.
-	if bytes.Contains(console, []byte("guest: VAR LOCKED")) {
-		refute("passed its boot check")
-	}
 	fmt.Printf("--- boot %d\n", boots)
 	for _, line := range strings.Split(strings.TrimSuffix(string(console), "\n"), "\n") {
 		if regexp.MustCompile(`guest:|erofs-verity-image|Kernel panic|Secure Boot|release [0-9]`).MatchString(line) && !strings.Contains(line, "Kernel command line") {
@@ -392,8 +388,8 @@ func main() {
 	expect("key removal refused")
 	expect("counter removal refused")
 	expect("clear by lockout refused")
-	expect("release 1 passed its boot check")
 	expect("guest: counter 0000000000000001")
+	expect("release 1 is the newest")
 	sparseCopy("disk.raw", "disk.release-1")
 
 	// The initramfs from outside holds another program as /init, which would replace the built-in one.
@@ -406,6 +402,8 @@ func main() {
 	must(compressor.Write(must(archive.Output())))
 	check(compressor.Close())
 	write("evil.cpio.gz", compressed.Bytes())
+	copyFiles("vars.json", "vars.saved")
+
 	section("A boot loader's command line and initramfs take over a kernel without the FORCE options.")
 	// The control kernel is release 1's with both options off, which shows that these inputs reach a kernel.
 	write("control.config", regexp.MustCompile(`(?m)^(CONFIG_[A-Z]+_FORCE)=y$`).ReplaceAll(read("releases/1/release.config"), []byte("# $1 is not set")))
@@ -449,12 +447,13 @@ func main() {
 	buildRelease(2, "")
 	publish(2)
 	boot(600)
-	expect("guest: BootCurrent a000")
+	refute("guest: BootCurrent a00")
 	expect("installed release 2")
 	boot(600)
 	expect("guest: BootCurrent a001")
 	expect("guest: BootNext unset")
-	expect("guest: BootOrder a000")
+	expect("guest: BootOrder a001")
+	refute("guest: BootOrder a001 a000")
 	expect("guest: erofs-verity-image.release=2")
 	expect("guest: history: erofs-verity-image.release=1 erofs-verity-image.release=1")
 	expect("guest: counter 0000000000000002")
@@ -489,13 +488,11 @@ func main() {
 		run("dd", "if=disk.release-1", "of=disk.raw", "bs=512", fmt.Sprintf("skip=%d", start), fmt.Sprintf("seek=%d", start),
 			fmt.Sprintf("count=%d", sectors), "conv=notrunc", "status=none")
 	}
-	// BootOrder starts with release 2's entry, whose file is gone, so the firmware moves on to release 1's.
+	// BootOrder names release 2's entry, whose file is gone, so the firmware starts the default boot file.
 	boot(600)
-	expect("guest: BootCurrent a000")
-	expect("guest: BootOrder a001 a000")
+	refute("guest: BootCurrent a00")
 	expect("guest: erofs-verity-image.release=1")
 	expect("guest: VAR LOCKED")
-	expect("release 1 failed its boot check: /var is locked")
 	refute("guest: VAR UNLOCKED")
 	// Release 2's signed PCR policy under release 1's name holds release 2's kernel hash.
 	run("mcopy", "-o", "-i", espImage(), "releases/2/signed-pcr-policy", "::/EFI/erofs-verity-image/release-1.signed-pcr-policy.json")
@@ -530,58 +527,56 @@ func main() {
 	sparseCopy("disk.release-2", "disk.raw")
 
 	section("The firmware refuses a kernel whose built-in command line is changed, and the unlock follows two refusals.")
-	// The changed file keeps release 2's signature, and release 1's entry names it first and again in BootOrder.
-	original := read("releases/1/kernel")
-	changed := bytes.ReplaceAll(original, []byte("erofs-verity-image.release=1 "), []byte("erofs-verity-image.release=9 "))
+	// The changed file keeps release 2's signature, and BootNext and BootOrder both name its entry.
+	original := read("releases/2/kernel")
+	changed := bytes.ReplaceAll(original, []byte("erofs-verity-image.release=2 "), []byte("erofs-verity-image.release=9 "))
 	if bytes.Equal(original, changed) {
 		fail("the kernel holds no command line to change")
 	}
 	write("changed", changed)
 	copyFiles("vars.json", "vars.saved")
-	run("mcopy", "-o", "-i", espImage(), "changed", "::/EFI/erofs-verity-image/root-a.efi")
+	run("mcopy", "-o", "-i", espImage(), "changed", "::/EFI/erofs-verity-image/root-b.efi")
 	editVariables(func(variables []any) []any {
-		// BootNext names release 1's entry, BootOrder names it again, and release 2's entry comes after.
 		order := variable(variables, "BootOrder")
-		order["data"] = "00a0" + "01a0"
+		order["data"] = "01a0"
 		next := map[string]any{}
 		for key, value := range order {
 			next[key] = value
 		}
-		next["name"], next["data"] = "BootNext", "00a0"
+		next["name"] = "BootNext"
 		return append(variables, next)
 	})
 	boot(600)
 	refute("erofs-verity-image.release=9")
+	refute("guest: BootCurrent a00")
 	expect("guest: failed boot options 2")
-	expect("guest: BootCurrent a001")
 	expect("guest: erofs-verity-image.release=2")
 	expect("guest: VAR UNLOCKED")
 	copyFiles("vars.saved", "vars.json")
 	sparseCopy("disk.release-2", "disk.raw")
 
-	section("Release 3 fails every boot, and the VM falls back to release 2.")
+	section("Release 3 fails every boot, and the VM stays on it.")
 	buildRelease(3, "broken")
 	publish(3)
 	boot(600)
 	expect("installed release 3")
-	// The firmware starts release 2 after each failed try, and release 2's update gives release 3 the next one.
-	for range 3 {
+	for range 2 {
 		boot(600)
 		expect("broken release, rebooting")
-		boot(600)
-		expect("guest: erofs-verity-image.release=2")
-		expect("guest: VAR UNLOCKED")
+		refute("guest: cmdline")
 	}
-	expect("release 3 failed every boot")
-	expect("guest: counter 0000000000000002")
+	// Release 3 stopped before it unlocked /var, so the disk and variables from before its installation still unlock it.
+	copyFiles("vars.saved", "vars.json")
+	sparseCopy("disk.release-2", "disk.raw")
 
-	section("Release 4 is installed over the failed release 3.")
+	section("Release 4 is installed from release 2.")
 	buildRelease(4, "")
 	publish(4)
 	boot(600)
 	expect("installed release 4")
 	boot(600)
 	expect("guest: erofs-verity-image.release=4")
+	expect("guest: BootOrder a000")
 	expect("guest: VAR UNLOCKED")
 	expect("guest: counter 0000000000000004")
 
@@ -597,32 +592,29 @@ func main() {
 	boot(600)
 	expect("the manifest's signature fails to verify")
 
-	section("The firmware refuses release 7's unsigned kernel and starts release 4 in the same boot.")
-	buildRelease(7, "unsigned")
-	publish(7)
+	section("The firmware refuses release 6's unsigned kernel, and no older release starts.")
+	buildRelease(6, "unsigned")
+	publish(6)
+	copyFiles("vars.json", "vars.saved")
+	sparseCopy("disk.raw", "disk.release-4")
 	boot(600)
-	expect("installed release 7")
-	boot(600)
-	expect("guest: BootCurrent a000")
-	expect("guest: BootNext unset")
-	expect("guest: failed boot options 1")
-	expect("guest: erofs-verity-image.release=4")
-	expect("guest: VAR UNLOCKED")
+	expect("installed release 6")
+	boot(150)
+	refute("guest:")
+	copyFiles("vars.saved", "vars.json")
+	sparseCopy("disk.release-4", "disk.raw")
 
-	section("A VM whose boot variables are lost starts the default boot file, the last release that passed.")
+	section("A VM whose boot variables are lost starts the default boot file, the newest installed release.")
 	publish(4)
-	deleteVariables("BootOrder", "BootNext", "BootA000", "BootA001")
+	deleteVariables("BootOrder", "BootA000")
 	boot(600)
 	// The firmware starts an entry that it made for the disk, outside the slots' entries.
 	refute("guest: BootCurrent a00")
 	expect("guest: erofs-verity-image.release=4")
 	expect("guest: VAR UNLOCKED")
-	expect("release 4 passed its boot check")
-	boot(600)
-	expect("guest: BootCurrent a000")
+	expect("release 4 is the newest")
 
 	section("A changed byte of the running slot fails verity.")
-	publish(4)
 	sparseCopy("disk.raw", "disk.release-4")
 	for _, name := range []string{"root-a", "root-b"} {
 		start, _ := partitionRange("disk.raw", name)

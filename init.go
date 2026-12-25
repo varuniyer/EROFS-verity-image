@@ -16,7 +16,7 @@ import (
 const runtimeDirectory = "/run/erofs-verity-image"
 
 // initialize is the initramfs's init. It returns only by executing the real root's init, and a failure
-// reboots the machine, which spends one of the boot entry's tries.
+// reboots the machine.
 func initialize() {
 	err := switchRoot()
 	log.Printf("erofs-verity-image init: %v", err)

@@ -28,7 +28,6 @@ var commands = []struct {
 	{"manifest", writeManifest},
 	{"latest", writeLatest},
 	{"unlock-var", unlockVar},
-	{"boot-check", checkBoot},
 	{"update", update},
 }
 

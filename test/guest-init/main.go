@@ -109,8 +109,6 @@ func verityImage(stderr io.Writer, arguments ...string) int {
 	return command.ProcessState.ExitCode()
 }
 
-func bootCheck() { say("boot-check exit %d", verityImage(os.Stderr, "boot-check", "-timeout", "40s")) }
-
 func main() {
 	if err := os.Setenv("PATH", "/usr/sbin:/usr/bin"); err != nil {
 		say("%v", err)
@@ -201,7 +199,6 @@ func main() {
 	console("umount", esp)
 	if verityImage(os.Stderr, "unlock-var") != 0 {
 		say("VAR LOCKED")
-		bootCheck()
 		finish()
 	}
 	if console("mount", "/dev/mapper/var", "/var") {
@@ -250,7 +247,6 @@ func main() {
 	refused("COUNTER REMOVED", "counter removal refused", "tpm2_nvundefine", "-C", "o", "0x1800000")
 	refused("TPM CLEARED", "clear by lockout refused", "tpm2_clear", "-c", "lockout")
 	refused("TPM CLEARED BY PLATFORM", "clear by platform refused", "tpm2_clear", "-c", "platform")
-	bootCheck()
 	say("counter %x", rawOutput("tpm2_nvread", "-C", "0x1800000", "-s", "8", "0x1800000"))
 	say("update exit %d", verityImage(os.Stderr, "update"))
 	// ls fails when the update leaves the ESP unmounted, and its discarded errors leave that unreported.

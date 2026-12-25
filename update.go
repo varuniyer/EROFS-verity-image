@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 )
 
@@ -75,8 +76,8 @@ func writeFile(source fetcher, object string, file releaseFile, name string, fla
 	return target.Close()
 }
 
-// installation is what boot-check and update read and write on the VM: esp is the mounted ESP, and unusedSlotDevice
-// is the partition of the slot that the running release leaves free.
+// installation is what update reads and writes on the VM: esp is the mounted ESP, and unusedSlotDevice is the
+// partition of the slot that the running release leaves free.
 type installation struct {
 	running                 uint64
 	runningSlot, unusedSlot string
@@ -86,102 +87,19 @@ type installation struct {
 	variables               efiVariables
 }
 
-func (i installation) entry(slot string) (slotEntry, bool, error) {
-	option, exists, err := i.variables.read(entryVariable(slot))
-	if err != nil || !exists {
-		return slotEntry{}, false, err
-	}
-	entry, ours := parseSlotEntry(option)
-	return entry, ours, nil
-}
-
-func (i installation) writeEntry(slot string, entry slotEntry) error {
-	option, err := entry.loadOption(i.espLocation, kernelFile(slot))
-	if err != nil {
-		return err
-	}
-	return i.variables.write(entryVariable(slot), option)
-}
-
-// onTrial reports whether the running release has yet to pass its boot check, which markPassed records by putting
-// its slot's entry first in BootOrder.
-func (i installation) onTrial() (bool, error) {
-	order, err := i.variables.bootOrder()
-	if err != nil {
-		return false, err
-	}
-	entry, exists, err := i.entry(i.runningSlot)
-	return !(exists && entry.release == i.running && len(order) > 0 && order[0] == entryNumber(i.runningSlot)), err
-}
-
-// tryNext spends one of the unused slot's tries and has the firmware start that slot at the next boot alone.
-// BootOrder keeps the running release, which the firmware starts at every later boot. The try is recorded
-// first, so a stop between the two writes costs a try.
-func (i installation) tryNext(entry slotEntry) error {
-	entry.triesLeft--
-	if err := i.writeEntry(i.unusedSlot, entry); err != nil {
-		return err
-	}
-	return i.variables.write("BootNext", bootNext(entryNumber(i.unusedSlot)))
-}
-
-// markPassed makes the running release the one that the firmware starts, with an older release in the other slot
-// after it. The default boot file also takes the running kernel, for a firmware that lacks the variables.
-func (i installation) markPassed() error {
-	kernel, err := os.ReadFile(filepath.Join(i.esp, kernelFile(i.runningSlot)))
-	if err != nil {
-		return err
-	}
-	partial := partialFile(i.esp)
-	if err := os.WriteFile(partial, kernel, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(partial, filepath.Join(i.esp, defaultBootFile)); err != nil {
-		return err
-	}
-	syscall.Sync()
-	if err := i.writeEntry(i.runningSlot, slotEntry{release: i.running}); err != nil {
-		return err
-	}
-	order := []uint16{entryNumber(i.runningSlot)}
-	other, exists, err := i.entry(i.unusedSlot)
-	if err != nil {
-		return err
-	}
-	// The older release in the other slot is the fallback. A newer one has yet to pass a boot check.
-	if exists && other.release < i.running {
-		order = append(order, entryNumber(i.unusedSlot))
-	}
-	listed, err := i.variables.bootOrder()
-	if err != nil {
-		return err
-	}
-	for _, number := range listed {
-		if number != entryNumber(i.runningSlot) && number != entryNumber(i.unusedSlot) {
-			order = append(order, number)
-		}
-	}
-	return i.variables.setBootOrder(order)
-}
-
-// install writes the newest release to the unused slot and the ESP, and reports whether a reboot would
-// start it.
+// install writes a release newer than the running one to the unused slot and the ESP, and reports whether it
+// did. A release that the VM installed before and failed to run is installed again.
 func (i installation) install(source fetcher, key *ecdsa.PublicKey) (bool, error) {
-	// The other slot is the fallback until the running release passes its boot check.
-	if onTrial, err := i.onTrial(); err != nil || onTrial {
-		if onTrial {
-			log.Printf("release %d is on trial, so the other slot stays as it is", i.running)
-		}
-		return false, err
-	}
 	newest, err := fetchLatest(source, key)
 	if err != nil {
 		return false, err
 	}
-	if newest.Release <= i.running {
-		if newest.Release < i.running {
-			log.Printf("the bucket offers release %d, older than the running %d, which is refused", newest.Release, i.running)
-		}
+	if newest.Release < i.running {
+		log.Printf("the bucket offers release %d, older than the running %d, which is refused", newest.Release, i.running)
+		return false, nil
+	}
+	if newest.Release == i.running {
+		log.Printf("release %d is the newest", i.running)
 		return false, nil
 	}
 	slot, err := os.Open(i.unusedSlotDevice)
@@ -195,18 +113,6 @@ func (i installation) install(source fetcher, key *ecdsa.PublicKey) (bool, error
 	}
 	if newest.Image.Size > slotBytes {
 		return false, fmt.Errorf("release %d's image of %d bytes exceeds the slot's %d", newest.Release, newest.Image.Size, slotBytes)
-	}
-	entry, exists, err := i.entry(i.unusedSlot)
-	if err != nil {
-		return false, err
-	}
-	if exists && entry.release == newest.Release {
-		if entry.triesLeft == 0 {
-			log.Printf("release %d failed every boot, so the VM passes over it", newest.Release)
-			return false, nil
-		}
-		// The release is installed, and the VM runs the earlier one again.
-		return true, i.tryNext(entry)
 	}
 	// The entry and the kernel go before the slot changes, so each entry always describes the image in its slot.
 	if err := i.variables.removeFromBootOrder(entryNumber(i.unusedSlot)); err != nil {
@@ -250,24 +156,78 @@ func (i installation) install(source fetcher, key *ecdsa.PublicKey) (bool, error
 			return false, err
 		}
 	}
+	// The default boot file takes the new kernel, for a firmware that lacks the variables, and BootOrder names no
+	// other slot, so the VM stays on the new release.
+	kernelBytes, err := os.ReadFile(kernel)
+	if err != nil {
+		return false, err
+	}
+	partial := partialFile(i.esp)
+	if err := os.WriteFile(partial, kernelBytes, 0o600); err != nil {
+		return false, err
+	}
+	if err := os.Rename(partial, filepath.Join(i.esp, defaultBootFile)); err != nil {
+		return false, err
+	}
 	syscall.Sync()
+	option, err := slotEntry{release: newest.Release}.loadOption(i.espLocation, kernelFile(i.unusedSlot))
+	if err != nil {
+		return false, err
+	}
+	if err := i.variables.write(entryVariable(i.unusedSlot), option); err != nil {
+		return false, err
+	}
+	listed, err := i.variables.bootOrder()
+	if err != nil {
+		return false, err
+	}
+	err = i.variables.setBootOrder(append([]uint16{entryNumber(i.unusedSlot)}, slices.DeleteFunc(listed, func(number uint16) bool {
+		return number == entryNumber(i.runningSlot) || number == entryNumber(i.unusedSlot)
+	})...))
+	if err != nil {
+		return false, err
+	}
+	if err := i.variables.remove(entryVariable(i.runningSlot)); err != nil {
+		return false, err
+	}
 	log.Printf("the update installed release %d", newest.Release)
-	return true, i.tryNext(slotEntry{release: newest.Release, triesLeft: 3})
+	return true, nil
 }
 
-// withInstallation runs the action with the mounted ESP and efivarfs, under a lock that keeps boot-check and
-// update from running at once.
-func withInstallation(action func(installation) error) error {
+// espDirectory is where the commands mount the ESP.
+const espDirectory = runtimeDirectory + "/esp"
+
+func espPartition(partitions []partition, disk string) (partition, error) {
+	esp, exists, err := onDisk(partitions, disk, "esp")
+	if err != nil || !exists {
+		return partition{}, errors.Join(err, fmt.Errorf("%s lacks a partition named esp", disk))
+	}
+	return esp, nil
+}
+
+func withESP(esp partition, action func() error) error {
+	if err := mount(esp.devicePath, espDirectory, "vfat", noExecution, "umask=077"); err != nil {
+		return err
+	}
+	return errors.Join(action(), syscall.Unmount(espDirectory, 0))
+}
+
+// update installs a newer release and reboots into it.
+func update(arguments []string) error {
+	flags := flag.NewFlagSet("update", flag.ContinueOnError)
+	if err := parseFlags(flags, arguments); err != nil {
+		return err
+	}
+	source, err := openBucket()
+	if err != nil {
+		return err
+	}
+	key, err := readPublicKey[*ecdsa.PublicKey](configurationDirectory + "/image.pub")
+	if err != nil {
+		return err
+	}
 	booted, err := readKernelArguments()
 	if err != nil {
-		return err
-	}
-	lock, err := os.OpenFile(runtimeDirectory+"/lock", os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return err
 	}
 	partitions, err := listPartitions()
@@ -303,48 +263,13 @@ func withInstallation(action func(installation) error) error {
 			found.espLocation = espLocation{number: uint32(listed.number), start: uint64(listed.Start), size: uint64(listed.Size), guid: listed.GUID}
 		}
 	}
-	return withESP(esp, func() error {
+	var installed bool
+	err = withESP(esp, func() error {
 		if err := mount("efivarfs", string(found.variables), "efivarfs", noExecution, ""); err != nil {
 			return err
 		}
-		return errors.Join(action(found), syscall.Unmount(string(found.variables), 0))
-	})
-}
-
-// espDirectory is where the commands mount the ESP.
-const espDirectory = runtimeDirectory + "/esp"
-
-func espPartition(partitions []partition, disk string) (partition, error) {
-	esp, exists, err := onDisk(partitions, disk, "esp")
-	if err != nil || !exists {
-		return partition{}, errors.Join(err, fmt.Errorf("%s lacks a partition named esp", disk))
-	}
-	return esp, nil
-}
-
-func withESP(esp partition, action func() error) error {
-	if err := mount(esp.devicePath, espDirectory, "vfat", noExecution, "umask=077"); err != nil {
-		return err
-	}
-	return errors.Join(action(), syscall.Unmount(espDirectory, 0))
-}
-
-func update(arguments []string) error {
-	if err := parseFlags(flag.NewFlagSet("update", flag.ContinueOnError), arguments); err != nil {
-		return err
-	}
-	source, err := openBucket()
-	if err != nil {
-		return err
-	}
-	key, err := readPublicKey[*ecdsa.PublicKey](configurationDirectory + "/image.pub")
-	if err != nil {
-		return err
-	}
-	installed := false
-	err = withInstallation(func(found installation) error {
 		installed, err = found.install(source, key)
-		return err
+		return errors.Join(err, syscall.Unmount(string(found.variables), 0))
 	})
 	if err != nil || !installed {
 		return err

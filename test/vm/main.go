@@ -1,5 +1,5 @@
 // Command vm builds releases with erofs-verity-image, boots them in QEMU with UEFI Secure Boot and a software TPM, and
-// checks updates, fallback, and downgrade refusal. It runs from the repository's root, and its argument is a new
+// checks updates and downgrade refusal. It runs from the repository's root, and its argument is a new
 // directory for the artifacts and logs.
 package main
 

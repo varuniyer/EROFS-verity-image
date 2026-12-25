@@ -12,8 +12,10 @@
 - the sealed key, the counter, and a clear of the TPM are refused to root,
 - a release installs the next one, which keeps `/var` and raises the counter,
 - the first release's ESP and slots, written back to the disk, boot and leave `/var` locked,
-- a release that fails every boot gives way to the previous one and stays uninstalled,
+- a release that fails every boot stays on the VM,
+- a release whose kernel the firmware refuses leaves the VM without a release to boot,
 - an older release and a manifest under another key are refused,
+- a VM without its boot variables starts the newest installed release,
 - a changed byte in both slots stops the boot.
 
 It attacks the boot itself:
