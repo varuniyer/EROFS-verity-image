@@ -396,7 +396,6 @@ func main() {
 	expect("guest: counter 0000000000000001")
 	sparseCopy("disk.raw", "disk.release-1")
 
-	section("Load options, an initramfs on the ESP, and SMBIOS strings leave the command line, the init, and the unlock.")
 	// The initramfs from outside holds another program as /init, which would replace the built-in one.
 	check(os.Mkdir("evil", 0o755))
 	copyFiles("bin/fakeaws", "evil/init")
@@ -407,28 +406,6 @@ func main() {
 	must(compressor.Write(must(archive.Output())))
 	check(compressor.Close())
 	write("evil.cpio.gz", compressed.Bytes())
-	run("mcopy", "-o", "-i", espImage(), "evil.cpio.gz", "::/EFI/evil.cpio.gz")
-	copyFiles("vars.json", "vars.saved")
-	// Root in the VM could append this text to the boot entry as optional data.
-	editVariables(func(variables []any) []any {
-		entry := variable(variables, "BootA000")
-		var optional []byte
-		for _, unit := range utf16.Encode([]rune(`init=/usr/bin/true erofs-verity-image.release=99 lockdown=none initrd=\EFI\evil.cpio.gz` + "\x00")) {
-			optional = binary.LittleEndian.AppendUint16(optional, unit)
-		}
-		entry["data"] = entry["data"].(string) + hex.EncodeToString(optional)
-		return variables
-	})
-	qemuArguments = []string{"-smbios", "type=11,value=io.systemd.stub.kernel-cmdline-extra=erofs-verity-image.release=98"}
-	boot(600)
-	qemuArguments = nil
-	expect("guest: BootCurrent a000")
-	expect("guest: the kernel stub measured: LOADED_IMAGE::LoadOptions")
-	expect("guest: cmdline " + commandLine(1))
-	refute("erofs-verity-image.release=9")
-	expect("guest: VAR UNLOCKED")
-	copyFiles("vars.saved", "vars.json")
-
 	section("A boot loader's command line and initramfs take over a kernel without the FORCE options.")
 	// The control kernel is release 1's with both options off, which shows that these inputs reach a kernel.
 	write("control.config", regexp.MustCompile(`(?m)^(CONFIG_[A-Z]+_FORCE)=y$`).ReplaceAll(read("releases/1/release.config"), []byte("# $1 is not set")))
@@ -481,6 +458,29 @@ func main() {
 	expect("guest: erofs-verity-image.release=2")
 	expect("guest: history: erofs-verity-image.release=1 erofs-verity-image.release=1")
 	expect("guest: counter 0000000000000002")
+
+	section("Load options, an initramfs on the ESP, and SMBIOS strings leave the command line, the init, and the unlock.")
+	run("mcopy", "-o", "-i", espImage(), "evil.cpio.gz", "::/EFI/evil.cpio.gz")
+	copyFiles("vars.json", "vars.saved")
+	// Root in the VM could append this text to the boot entry as optional data.
+	editVariables(func(variables []any) []any {
+		entry := variable(variables, "BootA001")
+		var optional []byte
+		for _, unit := range utf16.Encode([]rune(`init=/usr/bin/true erofs-verity-image.release=99 lockdown=none initrd=\EFI\evil.cpio.gz` + "\x00")) {
+			optional = binary.LittleEndian.AppendUint16(optional, unit)
+		}
+		entry["data"] = entry["data"].(string) + hex.EncodeToString(optional)
+		return variables
+	})
+	qemuArguments = []string{"-smbios", "type=11,value=io.systemd.stub.kernel-cmdline-extra=erofs-verity-image.release=98"}
+	boot(600)
+	qemuArguments = nil
+	expect("guest: BootCurrent a001")
+	expect("guest: the kernel stub measured: LOADED_IMAGE::LoadOptions")
+	expect("guest: cmdline " + commandLine(2))
+	refute("erofs-verity-image.release=9")
+	expect("guest: VAR UNLOCKED")
+	copyFiles("vars.saved", "vars.json")
 
 	section("Release 1's ESP and slots written back over release 2 cannot unlock /var.")
 	sparseCopy("disk.raw", "disk.release-2")
