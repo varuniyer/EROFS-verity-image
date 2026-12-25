@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -315,6 +316,38 @@ func TestRoleBucket(t *testing.T) {
 		})
 		if _, err := source.get(latestObject, 0, 4); err != nil || requested != host {
 			t.Errorf("role %s reads from %q, %v", role, requested, err)
+		}
+	}
+}
+
+func TestReleaseSocket(t *testing.T) {
+	bucket := memory{"releases/6/image": []byte("0123456789")}
+	path := filepath.Join(t.TempDir(), "socket")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() { _ = http.Serve(listener, releaseHandler(bucket)) }()
+	source := newReleaseSocket(path)
+	data, err := source.get("releases/6/image", 2, 5)
+	if err != nil || string(data) != "23456" {
+		t.Errorf("get = %q, %v", data, err)
+	}
+	if data, err = source.get("releases/6/image", 0, readLimit); err != nil || string(data) != "0123456789" {
+		t.Errorf("get of the longest read = %q, %v", data, err)
+	}
+	for name, read := range map[string]struct {
+		object         string
+		offset, length int64
+		message        string
+	}{
+		"missing object":  {"releases/7/image", 0, 1, "missing object releases/7/image"},
+		"negative offset": {"releases/6/image", -1, 1, "400 Bad Request"},
+		"long read":       {"releases/6/image", 0, readLimit + 1, "400 Bad Request"},
+	} {
+		if _, err := source.get(read.object, read.offset, read.length); err == nil || !strings.Contains(err.Error(), read.message) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

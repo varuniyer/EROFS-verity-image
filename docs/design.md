@@ -24,7 +24,7 @@ The init calls the kernel's device-mapper interface itself, so the initramfs hol
 
 ## Update
 
-`erofs-verity-image update` reads the one object `latest`, which holds a signature and a manifest, at most 1 MiB. It verifies the ECDSA signature under `/etc/erofs-verity-image/image.pub` before it parses the manifest. It then writes a release only if the release is newer than the running one:
+`erofs-verity-image update` reads the bucket through `erofs-verity-image serve-releases`, which runs without privileges and passes each read on over a Unix socket (see [On the VM](vm.md)). `update` first reads the one object `latest`, which holds a signature and a manifest, at most 1 MiB. It verifies the ECDSA signature under `/etc/erofs-verity-image/image.pub` before it parses the manifest. It then writes a release only if the release is newer than the running one:
 
 1. It removes the other slot's entry from `BootOrder`, and deletes the entry, its kernel, and every signed PCR policy but the running release's.
 2. It downloads the image in 4 MiB ranges into the other slot, and writes each range only after its SHA-256 matches the manifest.

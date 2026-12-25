@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"regexp"
@@ -107,6 +108,21 @@ func verityImage(stderr io.Writer, arguments ...string) int {
 		return 127
 	}
 	return command.ProcessState.ExitCode()
+}
+
+func serveReleases() (string, error) {
+	const path = "/tmp/releases.socket"
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		return path, err
+	}
+	socket, err := listener.(*net.UnixListener).File()
+	if err != nil {
+		return path, err
+	}
+	command := exec.Command("/usr/bin/erofs-verity-image", "serve-releases")
+	command.Stdout, command.Stderr, command.ExtraFiles = os.Stdout, os.Stderr, []*os.File{socket}
+	return path, command.Start()
 }
 
 func main() {
@@ -248,7 +264,11 @@ func main() {
 	refused("TPM CLEARED", "clear by lockout refused", "tpm2_clear", "-c", "lockout")
 	refused("TPM CLEARED BY PLATFORM", "clear by platform refused", "tpm2_clear", "-c", "platform")
 	say("counter %x", rawOutput("tpm2_nvread", "-C", "0x1800000", "-s", "8", "0x1800000"))
-	say("update exit %d", verityImage(os.Stderr, "update", "-exit-zero-on-failure"))
+	socket, err := serveReleases()
+	if err != nil {
+		say("%v", err)
+	}
+	say("update exit %d", verityImage(os.Stderr, "update", "-socket", socket, "-exit-zero-on-failure"))
 	// ls fails when the update leaves the ESP unmounted, and its discarded errors leave that unreported.
 	listing := exec.Command("ls", "/run/erofs-verity-image/esp")
 	listing.Stdout = os.Stdout

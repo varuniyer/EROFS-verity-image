@@ -13,41 +13,49 @@ import (
 	"strings"
 )
 
-// commands names each subcommand once for the dispatch and the usage message.
-var commands = []struct {
-	name    string
-	handler func(arguments []string) error
-}{
-	{"var-template", writeVarTemplate},
-	{"make-image", makeImage},
-	{"initramfs", makeInitramfs},
-	{"kernel-config", makeKernelConfig},
-	{"pcr-policy", makePCRPolicy},
-	{"signed-pcr-policy", makeSignedPCRPolicy},
-	{"disk", writeDisk},
-	{"manifest", writeManifest},
-	{"latest", writeLatest},
-	{"unlock-var", unlockVar},
-	{"update", update},
-}
-
+// main dispatches on constant cases, so confined's generator derives the system calls of the one command that a
+// service's arguments name.
 func main() {
 	log.SetFlags(0)
 	// The initramfs holds this binary as /init, which the kernel starts as process 1.
 	if os.Getpid() == 1 {
 		initialize()
 	}
-	var names []string
-	for _, command := range commands {
-		if len(os.Args) > 1 && os.Args[1] == command.name {
-			if err := command.handler(os.Args[2:]); err != nil {
-				log.Fatalf("erofs-verity-image %s: %v", command.name, err)
-			}
-			return
+	var handler func(arguments []string) error
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "var-template":
+			handler = writeVarTemplate
+		case "make-image":
+			handler = makeImage
+		case "initramfs":
+			handler = makeInitramfs
+		case "kernel-config":
+			handler = makeKernelConfig
+		case "pcr-policy":
+			handler = makePCRPolicy
+		case "signed-pcr-policy":
+			handler = makeSignedPCRPolicy
+		case "disk":
+			handler = writeDisk
+		case "manifest":
+			handler = writeManifest
+		case "latest":
+			handler = writeLatest
+		case "unlock-var":
+			handler = unlockVar
+		case "serve-releases":
+			handler = serveReleases
+		case "update":
+			handler = update
 		}
-		names = append(names, command.name)
 	}
-	log.Fatalf("erofs-verity-image takes one of the commands %s, followed by its flags", strings.Join(names, "|"))
+	if handler == nil {
+		log.Fatalf("erofs-verity-image takes a command and then its flags, and it has no command in %q", os.Args[1:])
+	}
+	if err := handler(os.Args[2:]); err != nil {
+		log.Fatalf("erofs-verity-image %s: %v", os.Args[1], err)
+	}
 }
 
 // optionalFlag defines a string flag whose value stays nil unless the arguments set it.

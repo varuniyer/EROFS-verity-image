@@ -41,7 +41,7 @@ type fetcher interface {
 }
 
 func fetchLatest(source fetcher, key *ecdsa.PublicKey) (manifest, error) {
-	object, err := source.get(latestObject, 0, 1<<20) // the one object read before its signature is checked
+	object, err := source.get(latestObject, 0, latestLimit) // the one object read before its signature is checked
 	if err != nil {
 		return manifest{}, err
 	}
@@ -218,6 +218,7 @@ func update(arguments []string) (failure error) {
 	flags := flag.NewFlagSet("update", flag.ContinueOnError)
 	const exitZeroFlag = "exit-zero-on-failure"
 	exitZero := flags.Bool(exitZeroFlag, false, "The value is true where a failure is logged and the command still succeeds.")
+	socket := flags.String("socket", "", "The path of the Unix socket on which serve-releases listens.")
 	if err := parseFlags(flags, arguments, exitZeroFlag); err != nil {
 		return err
 	}
@@ -227,10 +228,6 @@ func update(arguments []string) (failure error) {
 			failure = nil
 		}
 	}()
-	source, err := openBucket()
-	if err != nil {
-		return err
-	}
 	key, err := readPublicKey[*ecdsa.PublicKey](configurationDirectory + "/image.pub")
 	if err != nil {
 		return err
@@ -277,7 +274,7 @@ func update(arguments []string) (failure error) {
 		if err := mount("efivarfs", string(found.variables), "efivarfs", noExecution, ""); err != nil {
 			return err
 		}
-		installed, err = found.install(source, key)
+		installed, err = found.install(newReleaseSocket(*socket), key)
 		return errors.Join(err, syscall.Unmount(string(found.variables), 0))
 	})
 	if err != nil || !installed {

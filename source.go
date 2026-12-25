@@ -5,12 +5,15 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -23,6 +26,12 @@ func objectName(release uint64, file string) string {
 // latestObject holds the newest release's base64 signature, a newline, and the signed manifest, so one put
 // replaces both.
 const latestObject = "latest"
+
+// latestLimit bounds the read of latestObject.
+const latestLimit = 1 << 20
+
+// readLimit is the longest read that releaseHandler answers, which admits latestObject and a chunk.
+const readLimit = max(chunkSize, latestLimit)
 
 // configurationDirectory is in the verity-protected image, so /etc's overlay is all that could change it, and
 // only root in the running VM writes the overlay.
@@ -153,10 +162,75 @@ func (b *bucket) get(object string, offset, length int64) ([]byte, error) {
 	if response.StatusCode != http.StatusPartialContent {
 		return nil, fmt.Errorf("S3 answered %s with %s", object, response.Status)
 	}
+	return readRange(response.Body, object, length)
+}
+
+// serveReleases answers update's reads of the release bucket on the listening socket that it gets as descriptor 3,
+// so the process that reaches IMDS and the network runs unprivileged, apart from the one that writes the disk.
+func serveReleases(arguments []string) error {
+	if err := parseFlags(flag.NewFlagSet("serve-releases", flag.ContinueOnError), arguments); err != nil {
+		return err
+	}
+	source, err := openBucket()
+	if err != nil {
+		return err
+	}
+	listener, err := net.FileListener(os.NewFile(3, "releases"))
+	if err != nil {
+		return err
+	}
+	return http.Serve(listener, releaseHandler(source))
+}
+
+func releaseHandler(source fetcher) http.HandlerFunc {
+	return func(response http.ResponseWriter, request *http.Request) {
+		offset, offsetError := strconv.ParseInt(request.URL.Query().Get("offset"), 10, 64)
+		length, lengthError := strconv.ParseInt(request.URL.Query().Get("length"), 10, 64)
+		if offsetError != nil || lengthError != nil || offset < 0 || length <= 0 || length > readLimit {
+			http.Error(response, "the read takes an offset and a length", http.StatusBadRequest)
+			return
+		}
+		data, err := source.get(strings.TrimPrefix(request.URL.Path, "/"), offset, length)
+		if err != nil {
+			http.Error(response, err.Error(), http.StatusBadGateway)
+			return
+		}
+		// A broken connection leaves update a short answer, which fails its hash or signature check.
+		_, _ = response.Write(data)
+	}
+}
+
+func readRange(body io.Reader, object string, length int64) ([]byte, error) {
 	// One byte past the range shows an answer that is too long.
-	data, err := io.ReadAll(io.LimitReader(response.Body, length+1))
+	data, err := io.ReadAll(io.LimitReader(body, length+1))
 	if err == nil && int64(len(data)) > length {
 		err = fmt.Errorf("the answer for %s is longer than the %d bytes asked for", object, length)
 	}
 	return data, err
+}
+
+// releaseSocket is the fetcher that reads through serve-releases, whose answers update checks (see docs/vm.md).
+type releaseSocket struct{ client http.Client }
+
+// newReleaseSocket returns a releaseSocket whose reads outlast the server's own limit on a read of the bucket.
+func newReleaseSocket(path string) *releaseSocket {
+	return &releaseSocket{http.Client{Timeout: 330 * time.Second, Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", path)
+		},
+	}}}
+}
+
+func (s *releaseSocket) get(object string, offset, length int64) ([]byte, error) {
+	response, err := s.client.Get((&url.URL{Scheme: "http", Host: "releases", Path: "/" + object,
+		RawQuery: url.Values{"offset": {strconv.FormatInt(offset, 10)}, "length": {strconv.FormatInt(length, 10)}}.Encode()}).String())
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		message, err := io.ReadAll(io.LimitReader(response.Body, 1<<10))
+		return nil, errors.Join(err, fmt.Errorf("serve-releases answered %s with %s: %s", object, response.Status, strings.TrimSpace(string(message))))
+	}
+	return readRange(response.Body, object, length)
 }
