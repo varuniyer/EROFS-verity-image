@@ -31,6 +31,20 @@ func output(name string, arguments ...string) (string, error) {
 }
 
 func check() (failure error) {
+	if _, err := exec.LookPath("dnf"); err == nil && os.Getuid() == 0 {
+		// The checks of the other repositories on this instance also take this lock, because one dnf runs at a time.
+		lock, err := os.OpenFile("/var/tmp/check-dnf.lock", os.O_RDONLY|os.O_CREATE, 0o666)
+		if err != nil {
+			return err
+		}
+		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
+		if err == nil {
+			err = run(os.Stdout, "dnf", "-y", "-q", "install", "util-linux", "e2fsprogs", "swtpm")
+		}
+		if err := errors.Join(err, lock.Close()); err != nil {
+			return err
+		}
+	}
 	// cmd/gofmt is the gofmt of the go command's own release.
 	unformatted, err := output("go", "run", "cmd/gofmt", "-l", ".")
 	if err != nil {
@@ -49,8 +63,13 @@ func check() (failure error) {
 	if outside != "" {
 		return errors.New("These packages come from outside the standard library: " + outside)
 	}
-	if err := run(os.Stdout, "go", "test", "./..."); err != nil {
+	// A cached result would repeat the skips of a run that lacked a tool, so -count=1 runs every test.
+	var printed strings.Builder
+	if err := run(io.MultiWriter(os.Stdout, &printed), "go", "test", "-count=1", "-v", "./..."); err != nil {
 		return err
+	}
+	if strings.Contains(printed.String(), "--- SKIP") {
+		return errors.New("a test was skipped")
 	}
 	if err := run(os.Stdout, "go", "run", "golang.org/x/vuln/cmd/govulncheck@latest", "./..."); err != nil {
 		return err
