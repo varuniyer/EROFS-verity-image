@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"syscall"
+	"time"
 )
 
 const (
@@ -213,11 +214,19 @@ func withESP(esp partition, action func() error) error {
 }
 
 // update installs a newer release and reboots into it.
-func update(arguments []string) error {
+func update(arguments []string) (failure error) {
 	flags := flag.NewFlagSet("update", flag.ContinueOnError)
-	if err := parseFlags(flags, arguments); err != nil {
+	const exitZeroFlag = "exit-zero-on-failure"
+	exitZero := flags.Bool(exitZeroFlag, false, "The value is true where a failure is logged and the command still succeeds.")
+	if err := parseFlags(flags, arguments, exitZeroFlag); err != nil {
 		return err
 	}
+	defer func() {
+		if failure != nil && *exitZero {
+			log.Printf("the update failed: %v", failure)
+			failure = nil
+		}
+	}()
 	source, err := openBucket()
 	if err != nil {
 		return err
@@ -274,6 +283,8 @@ func update(arguments []string) error {
 	if err != nil || !installed {
 		return err
 	}
+	// The reboot system call ends every process at once, so the pause lets whatever reads the log copy it out.
+	time.Sleep(5 * time.Second)
 	return reboot()
 }
 

@@ -248,7 +248,7 @@ func main() {
 	refused("TPM CLEARED", "clear by lockout refused", "tpm2_clear", "-c", "lockout")
 	refused("TPM CLEARED BY PLATFORM", "clear by platform refused", "tpm2_clear", "-c", "platform")
 	say("counter %x", rawOutput("tpm2_nvread", "-C", "0x1800000", "-s", "8", "0x1800000"))
-	say("update exit %d", verityImage(os.Stderr, "update"))
+	say("update exit %d", verityImage(os.Stderr, "update", "-exit-zero-on-failure"))
 	// ls fails when the update leaves the ESP unmounted, and its discarded errors leave that unreported.
 	listing := exec.Command("ls", "/run/erofs-verity-image/esp")
 	listing.Stdout = os.Stdout

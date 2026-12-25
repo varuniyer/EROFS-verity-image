@@ -29,9 +29,9 @@ The init calls the kernel's device-mapper interface itself, so the initramfs hol
 1. It removes the other slot's entry from `BootOrder`, and deletes the entry, its kernel, and every signed PCR policy but the running release's.
 2. It downloads the image in 4 MiB ranges into the other slot, and writes each range only after its SHA-256 matches the manifest.
 3. It downloads the signed PCR policy and the kernel the same way, and names the kernel after the slot.
-4. It copies the kernel to the default boot file, writes the slot's entry, puts it first in `BootOrder` without the running slot's entry, deletes that entry, and reboots.
+4. It copies the kernel to the default boot file, writes the slot's entry, puts it first in `BootOrder` without the running slot's entry, deletes that entry, and reboots 5 seconds later, so whatever reads its log can copy it out.
 
-The VM keeps the new release whether or not it works. A later release replaces it through the same steps, which the new release itself has to run, so test that a release boots and updates before you publish it. A deployment that runs `update` before its own services installs a fix even where one of them fails at every boot.
+The VM keeps the new release whether or not it works. A later release replaces it through the same steps, which the new release itself has to run, so test that a release boots and updates before you publish it. With `-exit-zero-on-failure`, `update` logs a failure and succeeds, for a deployment whose init restarts the machine when a command fails at boot. A deployment that runs `update` before its own services installs a fix even where one of them fails at every boot.
 
 The releases lie in an S3 bucket. The VM reads them with one signed GET for each object or range.
 
