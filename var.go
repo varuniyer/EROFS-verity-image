@@ -250,5 +250,8 @@ func unlockVar(arguments []string) (failure error) {
 	if err != nil {
 		return err
 	}
+	if err := connection.raiseCounter(booted.release); err != nil {
+		return err
+	}
 	return mapCrypt(varMapping, volume.deviceNumber, sectors, key)
 }

@@ -39,7 +39,7 @@ The releases lie in an S3 bucket. The VM reads them with one signed GET for each
 
 ## Boot Check and Fallback
 
-A release is on trial until its slot's entry is first in `BootOrder`. `erofs-verity-image boot-check` runs once the deployment's services are up. A release on trial passes when `/var` is unlocked and it can read and verify `latest`, which shows that it can still receive a fix. The check then copies the release's kernel to the default boot file, puts its entry first in `BootOrder` with an older release's entry after it, and raises the release counter.
+A release is on trial until its slot's entry is first in `BootOrder`. `erofs-verity-image boot-check` runs once the deployment's services are up. A release on trial passes when `/var` is unlocked and it can read and verify `latest`, which shows that it can still receive a fix. The check then copies the release's kernel to the default boot file, and puts its entry first in `BootOrder` with an older release's entry after it.
 
 A release on trial that left `/var` locked, or fails to read `latest`, reboots, which spends one of its three tries.
 

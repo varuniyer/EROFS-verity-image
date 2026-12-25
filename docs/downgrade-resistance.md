@@ -7,7 +7,7 @@ Each build takes a release number higher than every earlier one. The VM's TPM ho
 - PCR 4 holds what the firmware measured when it started the release's kernel, followed by the word `enter-initrd`.
 - The counter is at most the release number.
 
-`/var`'s volume key is a sealed object that the TPM keeps at the persistent handle `0x81000100`. Its policy accepts any policy that the PCR key signed, and requires PCR 7 and PCR 12 to hold what they held at the first boot. `erofs-verity-image unlock-var` satisfies the signed policy, which it reads from the release's signed PCR policy on the ESP, and unseals the key. After a boot check passes, `boot-check` raises the counter to the running release. The TPM then refuses the key to every older release, whatever code that release runs: its own signature bounds the counter below the present count, and another release's policy names another kernel's hash.
+`/var`'s volume key is a sealed object that the TPM keeps at the persistent handle `0x81000100`. Its policy accepts any policy that the PCR key signed, and requires PCR 7 and PCR 12 to hold what they held at the first boot. `erofs-verity-image unlock-var` satisfies the signed policy, which it reads from the release's signed PCR policy on the ESP, and unseals the key. It then raises the counter to the running release, before it maps `/var`. The TPM from then on refuses the key to every older release, whatever code that release runs: its own signature bounds the counter below the present count, and another release's policy names another kernel's hash.
 
 The signed policy holds the counter's TPM name, which covers its type, so an ordinary NV index at the same handle satisfies the policies of other TPM objects alone.
 
@@ -35,7 +35,7 @@ The policy governs the release of `/var`'s key, and Secure Boot governs which co
 
 - Secure Boot admits every kernel that the Secure Boot key signed, and the bucket's access control decides which signed release the VM reads as the newest.
 - Root in the VM and a writer of the disk choose among those kernels, through the boot variables and the ESP.
-- The TPM releases `/var`'s key to every release whose number is at least the counter, which includes a release on trial and the release it replaces.
+- The TPM releases `/var`'s key to every release whose number is at least the counter.
 - The EBS volume's access control guards the contents of `/var`, which keeps one volume key for its whole life.
 - The PCR key signs these policies alone, so a deployment takes a new PCR key.
 - The NitroTPM holds the counter and the sealed key, so `/var` lives as long as that TPM's state.
