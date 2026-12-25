@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -286,5 +287,34 @@ func TestBucket(t *testing.T) {
 	source = newBucket(configuration{Endpoint: &untrusted.URL, Metadata: &server.URL})
 	if _, err := source.get("latest", 0, 4); err == nil || !strings.Contains(err.Error(), "certificate") {
 		t.Errorf("a certificate outside the CA bundle: %v", err)
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(request *http.Request) (*http.Response, error) { return f(request) }
+
+// TestRoleBucket checks which bucket's host a request names.
+func TestRoleBucket(t *testing.T) {
+	for role, host := range map[string]string{"vm": "releases.s3.us-east-2.amazonaws.com", "test-vm": "test-releases.s3.us-east-2.amazonaws.com"} {
+		var requested string
+		source := newBucket(configuration{Bucket: "releases", RoleBuckets: map[string]string{"test-vm": "test-releases"}})
+		source.client.Transport = roundTrip(func(request *http.Request) (*http.Response, error) {
+			status, body := http.StatusOK, ""
+			switch request.URL.Path {
+			case "/latest/meta-data/placement/region":
+				body = "us-east-2"
+			case "/latest/meta-data/iam/security-credentials/":
+				body = role
+			case "/latest/meta-data/iam/security-credentials/" + role:
+				body = `{"AccessKeyId":"a","SecretAccessKey":"b","Token":"c"}`
+			case "/latest":
+				requested, status = request.URL.Host, http.StatusPartialContent
+			}
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+		if _, err := source.get(latestObject, 0, 4); err != nil || requested != host {
+			t.Errorf("role %s reads from %q, %v", role, requested, err)
+		}
 	}
 }

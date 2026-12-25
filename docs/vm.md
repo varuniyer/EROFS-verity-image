@@ -15,7 +15,7 @@ The deployment's init runs these as root:
 {"bucket": "example-releases"}
 ```
 
-The keys `endpoint` and `metadata` replace the bucket's and IMDS's addresses, which the VM test uses. The instance role takes `s3:GetObject` on `latest` and `releases/*`.
+The key `role_buckets`, such as `{"example-test-vm": "example-test-releases"}`, names the bucket that a VM with that instance role reads in place of `bucket`, so a test VM can boot the image that the deployment runs. The keys `endpoint` and `metadata` replace the bucket's and IMDS's addresses, which the VM test uses. The instance role takes `s3:GetObject` on `latest` and `releases/*`.
 
 ## What the VM Needs
 

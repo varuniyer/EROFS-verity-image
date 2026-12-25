@@ -28,11 +28,13 @@ const latestObject = "latest"
 // only root in the running VM writes the overlay.
 var configurationDirectory = "/etc/erofs-verity-image"
 
-// configuration is config.json. A test sets Endpoint and Metadata to stand-ins for the bucket and IMDS.
+// configuration is config.json. RoleBuckets maps an instance role to the bucket that a VM with that role reads
+// in place of Bucket. A test sets Endpoint and Metadata to stand-ins for the bucket and IMDS.
 type configuration struct {
-	Bucket   string  `json:"bucket"`
-	Endpoint *string `json:"endpoint"`
-	Metadata *string `json:"metadata"`
+	Bucket      string            `json:"bucket"`
+	RoleBuckets map[string]string `json:"role_buckets"`
+	Endpoint    *string           `json:"endpoint"`
+	Metadata    *string           `json:"metadata"`
 }
 
 // bucket reads objects of the release bucket as the VM's instance role.
@@ -106,7 +108,8 @@ func (b *bucket) get(object string, offset, length int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	answer, err := b.request("GET", "/latest/meta-data/iam/security-credentials/"+strings.TrimSpace(role), authorized)
+	role = strings.TrimSpace(role)
+	answer, err := b.request("GET", "/latest/meta-data/iam/security-credentials/"+role, authorized)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +125,11 @@ func (b *bucket) get(object string, offset, length int64) ([]byte, error) {
 	if !regexp.MustCompile(`^[a-z0-9-]+$`).MatchString(region) {
 		return nil, fmt.Errorf("IMDS names the region %q", region)
 	}
-	endpoint := "https://" + b.configuration.Bucket + ".s3." + region + ".amazonaws.com"
+	name, ok := b.configuration.RoleBuckets[role]
+	if !ok {
+		name = b.configuration.Bucket
+	}
+	endpoint := "https://" + name + ".s3." + region + ".amazonaws.com"
 	if b.configuration.Endpoint != nil {
 		endpoint = *b.configuration.Endpoint
 	}
