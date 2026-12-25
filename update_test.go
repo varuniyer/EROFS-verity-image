@@ -108,7 +108,7 @@ func newInstallation(t *testing.T, other uint64) installation {
 		files[signedPCRPolicyPath(other)] = "other policy"
 	}
 	for name, number := range entries {
-		option, err := slotEntry{release: number}.loadOption(vm.espLocation, kernelFile(name))
+		option, err := loadOption(number, vm.espLocation, kernelFile(name))
 		if err != nil {
 			t.Fatal(err)
 		}

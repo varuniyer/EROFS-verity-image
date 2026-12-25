@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -59,7 +58,7 @@ func (v efiVariables) remove(name string) error {
 	return nil
 }
 
-// bootOrder returns the entries that the firmware tries in turn when BootNext is unset.
+// bootOrder returns the entries that the firmware tries in turn.
 func (v efiVariables) bootOrder() ([]uint16, error) {
 	value, _, err := v.read("BootOrder")
 	if err != nil || len(value)%2 != 0 {
@@ -80,25 +79,13 @@ func (v efiVariables) setBootOrder(order []uint16) error {
 	return v.write("BootOrder", value)
 }
 
-// bootNext is the value of BootNext that names the entry.
-func bootNext(number uint16) []byte { return binary.LittleEndian.AppendUint16(nil, number) }
-
-// removeFromBootOrder takes the entry out of BootOrder and of BootNext.
+// removeFromBootOrder takes the entry out of BootOrder.
 func (v efiVariables) removeFromBootOrder(number uint16) error {
 	order, err := v.bootOrder()
-	if err != nil {
+	if err != nil || !slices.Contains(order, number) {
 		return err
 	}
-	if slices.Contains(order, number) {
-		if err := v.setBootOrder(slices.DeleteFunc(order, func(listed uint16) bool { return listed == number })); err != nil {
-			return err
-		}
-	}
-	next, set, err := v.read("BootNext")
-	if err != nil || !set || !bytes.Equal(next, bootNext(number)) {
-		return err
-	}
-	return v.remove("BootNext")
+	return v.setBootOrder(slices.DeleteFunc(order, func(listed uint16) bool { return listed == number }))
 }
 
 // espLocation is what a boot entry states about the ESP, in sectors of the disk. guid is the partition's own.
@@ -115,22 +102,10 @@ func appendUTF16(to []byte, text string) []byte {
 	return to
 }
 
-// slotEntry is what a slot's boot entry records about the release in the slot. triesLeft counts the boots that
-// BootNext may still give a release that has yet to pass its boot check.
-type slotEntry struct {
-	release, triesLeft uint64
-}
-
-const descriptionFormat = "erofs-verity-image release %d, tries left %d"
-
-// description is the entry's name in the firmware's menu, and where parseSlotEntry reads the entry back from.
-func (e slotEntry) description() string {
-	return fmt.Sprintf(descriptionFormat, e.release, e.triesLeft)
-}
-
-// loadOption encodes the EFI_LOAD_OPTION that starts the file on the ESP. Its device path is a hard drive node
-// that names the partition by GUID, a file path node, and the end node.
-func (e slotEntry) loadOption(esp espLocation, file string) ([]byte, error) {
+// loadOption encodes the EFI_LOAD_OPTION that starts the release's kernel, the file on the ESP. Its description
+// is the entry's name in the firmware's menu. Its device path is a hard drive node that names the partition by
+// GUID, a file path node, and the end node.
+func loadOption(release uint64, esp espLocation, file string) ([]byte, error) {
 	guid, err := guidBytes(esp.guid)
 	if err != nil {
 		return nil, err
@@ -146,23 +121,6 @@ func (e slotEntry) loadOption(esp espLocation, file string) ([]byte, error) {
 	devicePath = append(append(devicePath, name...), 0x7f, 0xff, 4, 0)
 	option := binary.LittleEndian.AppendUint32(nil, loadOptionActive)
 	option = binary.LittleEndian.AppendUint16(option, uint16(len(devicePath)))
-	option = appendUTF16(option, e.description())
+	option = appendUTF16(option, fmt.Sprintf("erofs-verity-image release %d", release))
 	return append(option, devicePath...), nil
-}
-
-// parseSlotEntry reads the description of a load option that loadOption encoded, and reports whether it is one.
-func parseSlotEntry(option []byte) (slotEntry, bool) {
-	var units []uint16
-	for offset := 6; offset+1 < len(option); offset += 2 {
-		unit := binary.LittleEndian.Uint16(option[offset:])
-		if unit == 0 {
-			break
-		}
-		units = append(units, unit)
-	}
-	text := string(utf16.Decode(units))
-	var entry slotEntry
-	// Formatting the entry again refuses text that Sscanf reads only in part.
-	_, err := fmt.Sscanf(text, descriptionFormat, &entry.release, &entry.triesLeft)
-	return entry, err == nil && entry.description() == text
 }

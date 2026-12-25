@@ -170,7 +170,7 @@ func (i installation) install(source fetcher, key *ecdsa.PublicKey) (bool, error
 		return false, err
 	}
 	syscall.Sync()
-	option, err := slotEntry{release: newest.Release}.loadOption(i.espLocation, kernelFile(i.unusedSlot))
+	option, err := loadOption(newest.Release, i.espLocation, kernelFile(i.unusedSlot))
 	if err != nil {
 		return false, err
 	}
