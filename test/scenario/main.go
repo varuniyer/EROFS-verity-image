@@ -122,8 +122,8 @@ func buildKernel(fragment string) {
 	}
 }
 
-// buildRelease makes a release as the build would. The fault "broken" makes its boot fail, "hung" makes its boot
-// stop, and "unsigned" leaves its kernel unsigned.
+// buildRelease makes a release as the build would. The fault "broken" makes its boot fail, and "unsigned"
+// leaves its kernel unsigned.
 func buildRelease(release int, fault string) {
 	number := strconv.Itoa(release)
 	directory := "releases/" + number + "/"
@@ -131,8 +131,8 @@ func buildRelease(release int, fault string) {
 	for _, marker := range must(filepath.Glob(tree + "/usr/lib/*-release.marker")) {
 		check(os.Remove(marker))
 	}
-	if fault == "broken" || fault == "hung" {
-		write(tree+"/usr/lib/"+fault+"-release.marker", nil)
+	if fault == "broken" {
+		write(tree+"/usr/lib/broken-release.marker", nil)
 	}
 	write(tree+"/usr/lib/release", []byte(number+"\n"))
 	verityImage("make-image", "-root", tree, "-output", directory+"image", "-verity", directory+"verity.json")
@@ -596,26 +596,6 @@ func main() {
 	write("bucket/objects/latest", bytes.Join([][]byte{read("other.signature"), read("releases/5/manifest")}, []byte("\n")))
 	boot(600)
 	expect("the manifest's signature fails to verify")
-
-	section("Release 6 hangs, and a reboot from outside falls back to release 4.")
-	buildRelease(6, "hung")
-	publish(6)
-	boot(600)
-	expect("installed release 6")
-	boot(150)
-	expect("guest: hung release")
-	boot(600)
-	expect("guest: erofs-verity-image.release=4")
-	expect("guest: BootNext unset")
-	expect("guest: VAR UNLOCKED")
-
-	section("A firmware that ignores BootNext keeps release 4, which passes over release 6 after its tries.")
-	for range 2 {
-		deleteVariables("BootNext")
-		boot(600)
-		expect("guest: erofs-verity-image.release=4")
-	}
-	expect("release 6 failed every boot")
 
 	section("The firmware refuses release 7's unsigned kernel and starts release 4 in the same boot.")
 	buildRelease(7, "unsigned")

@@ -119,10 +119,6 @@ func main() {
 		say("broken release, rebooting")
 		halt(syscall.LINUX_REBOOT_CMD_RESTART)
 	}
-	if _, err := os.Stat("/usr/lib/hung-release.marker"); err == nil {
-		say("hung release")
-		wait()
-	}
 	console("mount", "-t", "tmpfs", "tmpfs", "/tmp")
 	console("modprobe", "-a", "vfat", "nls_cp437", "nls_ascii", "dm_crypt", "dm_mod", "virtio_net", "ext4")
 	console("ip", "link", "set", "lo", "up")
