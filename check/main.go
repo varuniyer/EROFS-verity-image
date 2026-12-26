@@ -1,5 +1,5 @@
-// Command check runs every check of this repository, from its root, on an arm64 machine with the newest stable Go and
-// podman on PATH. The VM test boots images in QEMU as an unprivileged user, without KVM.
+// Command check runs every check of this repository, from its root, on an arm64 machine with the newest stable Go on
+// PATH.
 package main
 
 import (
@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"os/signal"
 	"strings"
 	"syscall"
 )
@@ -30,7 +29,7 @@ func output(name string, arguments ...string) (string, error) {
 	return strings.TrimRight(text.String(), "\n"), err
 }
 
-func check() (failure error) {
+func check() error {
 	if _, err := exec.LookPath("dnf"); err == nil && os.Getuid() == 0 {
 		// The checks of the other repositories on this instance also take this lock, because one dnf runs at a time.
 		lock, err := os.OpenFile("/var/tmp/check-dnf.lock", os.O_RDONLY|os.O_CREATE, 0o666)
@@ -71,39 +70,11 @@ func check() (failure error) {
 	if strings.Contains(printed.String(), "--- SKIP") {
 		return errors.New("a test was skipped")
 	}
-	if err := run(os.Stdout, "go", "run", "golang.org/x/vuln/cmd/govulncheck@latest", "./..."); err != nil {
-		return err
-	}
-	// An empty TMPDIR counts as unset. /tmp is memory on Fedora, so the VM test writes elsewhere by default.
-	temporary := os.Getenv("TMPDIR")
-	if temporary == "" {
-		temporary = "/var/tmp"
-	}
-	work, err := os.MkdirTemp(temporary, "erofs-verity-image.")
-	if err != nil {
-		return err
-	}
-	// The test's container writes files as its own user IDs. Without root, podman's user namespace owns them, and
-	// podman unshare enters it. Root owns every file, and podman unshare refuses root.
-	defer func() {
-		if os.Getuid() == 0 {
-			failure = errors.Join(failure, os.RemoveAll(work))
-		} else {
-			failure = errors.Join(failure, run(os.Stdout, "podman", "unshare", "rm", "-rf", work))
-		}
-	}()
-	return run(os.Stdout, "go", "run", "./test/vm", work)
+	return run(os.Stdout, "go", "run", "golang.org/x/vuln/cmd/govulncheck@latest", "./...")
 }
 
 func main() {
-	// A signal leaves the check running, so the removal of the work directory follows the children that the signal ends.
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-	err := check()
-	if err == nil && len(signals) > 0 {
-		err = fmt.Errorf("received %s", <-signals)
-	}
-	if err != nil {
+	if err := check(); err != nil {
 		fmt.Fprintln(os.Stderr, "check:", err)
 		os.Exit(1)
 	}

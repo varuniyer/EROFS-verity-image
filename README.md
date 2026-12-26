@@ -6,16 +6,13 @@ EROFS-verity-image builds, boots, and updates an immutable OS image for one kind
 
 ## Quickstart
 
-You need an arm64 machine with Go, podman, and a checkout of this repository.
+You need an arm64 machine with Go and a checkout of this repository.
 
-1. Run the Go tests:
-   ```
-   go test ./...
-   ```
-2. Build releases, boot them in QEMU with Secure Boot and a software TPM, and watch them update and refuse a downgrade (see [Tests](docs/tests.md)):
-   ```
-   go run ./test/vm "$(mktemp -d)"
-   ```
+Run the Go tests (see [Tests](docs/tests.md)):
+
+```
+go test ./...
+```
 
 ## Documentation
 
@@ -23,4 +20,4 @@ You need an arm64 machine with Go, podman, and a checkout of this repository.
 - [Downgrade Resistance](docs/downgrade-resistance.md) states how the TPM refuses `/var` to an older release.
 - [Building a Release](docs/building.md) lists the commands of a build and the first disk.
 - [On the VM](docs/vm.md) lists the commands the VM runs, their configuration, and the programs they call.
-- [Tests](docs/tests.md) covers the Go tests and the VM test.
+- [Tests](docs/tests.md) covers the Go tests.
