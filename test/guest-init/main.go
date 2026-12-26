@@ -7,13 +7,14 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"regexp"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/varuniyer/EROFS-verity-image/test/releaseupdate"
 )
 
 const (
@@ -97,32 +98,22 @@ func events(pattern string) []string {
 	return regexp.MustCompile(pattern).FindAllString(string(logged(os.ReadFile("/sys/kernel/security/tpm0/binary_bios_measurements"))), -1)
 }
 
-// verityImage runs a command of erofs-verity-image. The commands call no other program, so they run without a search
-// path.
-func verityImage(stderr io.Writer, arguments ...string) int {
+// verityImage returns a command of erofs-verity-image. The commands call no other program, so they run without a
+// search path.
+func verityImage(stderr io.Writer, arguments ...string) *exec.Cmd {
 	command := exec.Command("/usr/bin/erofs-verity-image", arguments...)
 	command.Env = append(os.Environ(), "PATH=/nonexistent")
 	command.Stdout, command.Stderr = os.Stdout, stderr
+	return command
+}
+
+// exitCode runs the command and returns its exit status, or 127 when it fails to start.
+func exitCode(command *exec.Cmd) int {
 	if err := command.Run(); command.ProcessState == nil {
 		fmt.Println(err)
 		return 127
 	}
 	return command.ProcessState.ExitCode()
-}
-
-func serveReleases() (string, error) {
-	const path = "/tmp/releases.socket"
-	listener, err := net.Listen("unix", path)
-	if err != nil {
-		return path, err
-	}
-	socket, err := listener.(*net.UnixListener).File()
-	if err != nil {
-		return path, err
-	}
-	command := exec.Command("/usr/bin/erofs-verity-image", "serve-releases")
-	command.Stdout, command.Stderr, command.ExtraFiles = os.Stdout, os.Stderr, []*os.File{socket}
-	return path, command.Start()
 }
 
 func main() {
@@ -213,7 +204,7 @@ func main() {
 		finish()
 	}
 	console("umount", esp)
-	if verityImage(os.Stderr, "unlock-var") != 0 {
+	if exitCode(verityImage(os.Stderr, "unlock-var")) != 0 {
 		say("VAR LOCKED")
 		finish()
 	}
@@ -254,7 +245,7 @@ func main() {
 			say("%s", failed)
 		}
 	}
-	if verityImage(nil, "unlock-var") == 0 {
+	if exitCode(verityImage(nil, "unlock-var")) == 0 {
 		say("SECOND UNLOCK ALLOWED")
 	} else {
 		say("second unlock refused")
@@ -264,11 +255,12 @@ func main() {
 	refused("TPM CLEARED", "clear by lockout refused", "tpm2_clear", "-c", "lockout")
 	refused("TPM CLEARED BY PLATFORM", "clear by platform refused", "tpm2_clear", "-c", "platform")
 	say("counter %x", rawOutput("tpm2_nvread", "-C", "0x1800000", "-s", "8", "0x1800000"))
-	socket, err := serveReleases()
+	update, err := releaseupdate.Command(func(arguments ...string) *exec.Cmd { return verityImage(os.Stderr, arguments...) })
 	if err != nil {
 		say("%v", err)
+		finish()
 	}
-	say("update exit %d", verityImage(os.Stderr, "update", "-socket", socket, "-exit-zero-on-failure"))
+	say("update exit %d", exitCode(update))
 	// ls fails when the update leaves the ESP unmounted, and its discarded errors leave that unreported.
 	listing := exec.Command("ls", "/run/erofs-verity-image/esp")
 	listing.Stdout = os.Stdout
