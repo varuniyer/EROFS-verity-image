@@ -8,4 +8,10 @@
 
 ## EC2 Test
 
-`go run ./test/ec2 -bucket B -work DIRECTORY`, from the repository's root, builds a release with a kernel for a Graviton instance and signs it for Secure Boot. It runs as root on a disposable arm64 machine with the programs that build a release and a kernel. `B` names the bucket that the image reads releases from. `test/ec2/instance-init` is the image's init.
+`go run ./test/ec2 -bucket B -instance-profile P -security-group G -volume V -work DIRECTORY`, from the repository's root, boots releases on a real `m9g.medium` instance with NitroTPM and UEFI Secure Boot. It runs as root on an arm64 EC2 instance. It needs the AWS CLI and the programs that build a release and a kernel. The AWS CLI also needs a region, such as `AWS_REGION`, which names where the test's resources live. The credentials must allow registering an AMI and snapshotting the spare volume `V`. They must also allow running the test instance. Instance profile `P` reads the empty bucket `B`, and security group `G` holds outbound rules alone. `test/ec2/instance-init` is the instance's init. The test checks that:
+
+- the first boot, under Secure Boot, creates `/var`, and a second unseal in the same boot is refused,
+- a release installs the next one, which keeps `/var`,
+- the root volume as it was under the first release, restored from a snapshot, boots and leaves `/var` locked.
+
+It removes the instance, the AMI, its two snapshots, and the bucket's objects when it ends.

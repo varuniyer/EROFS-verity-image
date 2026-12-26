@@ -14,9 +14,7 @@ import (
 )
 
 const (
-	// variableAttributes are non-volatile, boot service access, and runtime access.
-	variableAttributes = 0x7
-	loadOptionActive   = 0x1
+	loadOptionActive = 0x1
 )
 
 // entryNumber is the number of the slot's Boot#### variable, whose entry starts the slot's kernel.
@@ -48,7 +46,7 @@ func (v efiVariables) read(name string) ([]byte, bool, error) {
 
 // write sets a variable. efivarfs takes the attributes and the whole value in one write.
 func (v efiVariables) write(name string, value []byte) error {
-	return os.WriteFile(v.path(name), append(binary.LittleEndian.AppendUint32(nil, variableAttributes), value...), 0o644)
+	return os.WriteFile(v.path(name), append(binary.LittleEndian.AppendUint32(nil, efi.RuntimeVariable), value...), 0o644)
 }
 
 func (v efiVariables) remove(name string) error {

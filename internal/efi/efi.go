@@ -17,6 +17,9 @@ import (
 // GlobalVariable is the vendor GUID of the boot variables and the platform's keys.
 const GlobalVariable = "8be4df61-93ca-11d2-aa0d-00e098032b8c"
 
+// A UEFI variable's attributes are bits: 1 is non-volatile, 2 is boot service access, and 4 is runtime access.
+const RuntimeVariable, SetupVariable = 1 | 2 | 4, 1 | 2
+
 // Offsets locates what a signature changes. SignedEnd excludes the certificate table, which ends a signed file.
 type Offsets struct{ Checksum, CertificateEntry, HeadersEnd, SignedEnd int }
 
