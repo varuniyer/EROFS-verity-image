@@ -9,11 +9,11 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/varuniyer/EROFS-verity-image/internal/efi"
 )
 
 const (
-	// globalVariable is the vendor GUID of the variables that the UEFI specification defines.
-	globalVariable = "8be4df61-93ca-11d2-aa0d-00e098032b8c"
 	// variableAttributes are non-volatile, boot service access, and runtime access.
 	variableAttributes = 0x7
 	loadOptionActive   = 0x1
@@ -28,7 +28,7 @@ func entryVariable(slot string) string { return fmt.Sprintf("Boot%04X", entryNum
 type efiVariables string
 
 func (v efiVariables) path(name string) string {
-	return filepath.Join(string(v), name+"-"+globalVariable)
+	return filepath.Join(string(v), name+"-"+efi.GlobalVariable)
 }
 
 // read returns a variable's value, which efivarfs precedes with 4 bytes of attributes.
@@ -106,7 +106,7 @@ func appendUTF16(to []byte, text string) []byte {
 // is the entry's name in the firmware's menu. Its device path is a hard drive node that names the partition by
 // GUID, a file path node, and the end node.
 func loadOption(release uint64, esp espLocation, file string) ([]byte, error) {
-	guid, err := guidBytes(esp.guid)
+	guid, err := efi.StoredGUID(esp.guid)
 	if err != nil {
 		return nil, err
 	}

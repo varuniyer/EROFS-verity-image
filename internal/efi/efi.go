@@ -1,4 +1,5 @@
-package main
+// Package efi holds the UEFI and PE formats that the tool and its tests share.
+package efi
 
 import (
 	"bytes"
@@ -6,13 +7,19 @@ import (
 	"crypto/sha256"
 	"debug/pe"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 )
 
-// authenticodeDigest is the SHA-256 that Secure Boot signs and the firmware measures for a PE file. It covers
+// GlobalVariable is the vendor GUID of the boot variables and the platform's keys.
+const GlobalVariable = "8be4df61-93ca-11d2-aa0d-00e098032b8c"
+
+// AuthenticodeDigest is the SHA-256 that Secure Boot signs and the firmware measures for a PE file. It covers
 // every byte but the checksum, the certificate table, and the table's directory entry, and refuses a file with a gap.
-func authenticodeDigest(image []byte) ([]byte, error) {
+func AuthenticodeDigest(image []byte) ([]byte, error) {
 	parsed, err := pe.NewFile(bytes.NewReader(image))
 	if err != nil {
 		return nil, err
@@ -46,4 +53,21 @@ func authenticodeDigest(image []byte) ([]byte, error) {
 	}
 	digest.Write(image[hashed:end])
 	return digest.Sum(nil), nil
+}
+
+// SwapGUIDFields converts a GUID between its text's byte order and its stored one. UEFI stores the first
+// three fields little-endian.
+func SwapGUIDFields(guid []byte) {
+	slices.Reverse(guid[0:4])
+	slices.Reverse(guid[4:6])
+	slices.Reverse(guid[6:8])
+}
+
+func StoredGUID(text string) ([]byte, error) {
+	stored, err := hex.DecodeString(strings.ReplaceAll(text, "-", ""))
+	if err != nil || len(stored) != 16 {
+		return nil, fmt.Errorf("%q must be a GUID", text)
+	}
+	SwapGUIDFields(stored)
+	return stored, nil
 }

@@ -11,10 +11,11 @@ import (
 	"io"
 	"os"
 	"slices"
-	"strings"
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
+
+	"github.com/varuniyer/EROFS-verity-image/internal/efi"
 )
 
 // varPartitionType is the Discoverable Partitions Specification's /var partition.
@@ -41,23 +42,6 @@ type tablePartition struct {
 
 // emptyEntry reports whether the entry's type GUID is zero, which marks an unused entry.
 func emptyEntry(entry []byte) bool { return bytes.Equal(entry[:16], make([]byte, 16)) }
-
-// swapGUIDFields converts a GUID between its text's byte order and its stored one. UEFI stores the first
-// three fields little-endian.
-func swapGUIDFields(guid []byte) {
-	slices.Reverse(guid[0:4])
-	slices.Reverse(guid[4:6])
-	slices.Reverse(guid[6:8])
-}
-
-func guidBytes(text string) ([]byte, error) {
-	stored, err := hex.DecodeString(strings.ReplaceAll(text, "-", ""))
-	if err != nil || len(stored) != 16 {
-		return nil, fmt.Errorf("%q must be a GUID", text)
-	}
-	swapGUIDFields(stored)
-	return stored, nil
-}
 
 // readTableAt reads the header at the sector and its entries, and fails unless both checksums hold.
 func readTableAt(disk io.ReaderAt, sectorSize, diskSectors, sector int64) (partitionTable, error) {
@@ -104,7 +88,7 @@ func readTableAt(disk io.ReaderAt, sectorSize, diskSectors, sector int64) (parti
 			return table, fmt.Errorf("the GPT's entry %d lies outside the disk", index+1)
 		}
 		guid := slices.Clone(entry[16:32])
-		swapGUIDFields(guid)
+		efi.SwapGUIDFields(guid)
 		text := hex.EncodeToString(guid)
 		table.Partitions = append(table.Partitions, tablePartition{number: index + 1, label: string(utf16.Decode(name)),
 			GUID: text[0:8] + "-" + text[8:12] + "-" + text[12:16] + "-" + text[16:20] + "-" + text[20:], Start: first, Size: last - first + 1})
@@ -189,7 +173,7 @@ func appendPartition(diskPath, name, partitionType string) error {
 	}
 	entry := table.entries[free*entrySize:][:entrySize]
 	clear(entry)
-	partitionTypeBytes, err := guidBytes(partitionType)
+	partitionTypeBytes, err := efi.StoredGUID(partitionType)
 	if err != nil {
 		return err
 	}

@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/varuniyer/EROFS-verity-image/internal/efi"
 )
 
 // commandLineSize is the arm64 kernel's COMMAND_LINE_SIZE, past which it cuts the built-in command line off.
@@ -146,7 +148,7 @@ func releasePolicy(kernel []byte) (pcrPolicy, error) {
 	if !bytes.Contains(kernel, append([]byte(line), 0)) {
 		return pcrPolicy{}, errors.New("the kernel's command line differs from the one its config records")
 	}
-	digest, err := authenticodeDigest(kernel)
+	digest, err := efi.AuthenticodeDigest(kernel)
 	if err != nil {
 		return pcrPolicy{}, err
 	}
