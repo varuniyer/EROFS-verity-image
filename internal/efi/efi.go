@@ -17,41 +17,59 @@ import (
 // GlobalVariable is the vendor GUID of the boot variables and the platform's keys.
 const GlobalVariable = "8be4df61-93ca-11d2-aa0d-00e098032b8c"
 
-// AuthenticodeDigest is the SHA-256 that Secure Boot signs and the firmware measures for a PE file. It covers
-// every byte but the checksum, the certificate table, and the table's directory entry, and refuses a file with a gap.
-func AuthenticodeDigest(image []byte) ([]byte, error) {
+// Offsets locates what a signature changes. SignedEnd excludes the certificate table, which ends a signed file.
+type Offsets struct{ Checksum, CertificateEntry, HeadersEnd, SignedEnd int }
+
+// Parse requires a PE32+ file with a certificate table entry, and the offsets it returns lie in file order.
+func Parse(image []byte) (*pe.File, Offsets, error) {
 	parsed, err := pe.NewFile(bytes.NewReader(image))
 	if err != nil {
-		return nil, err
+		return nil, Offsets{}, err
 	}
 	header, ok := parsed.OptionalHeader.(*pe.OptionalHeader64)
 	if !ok || header.NumberOfRvaAndSizes <= pe.IMAGE_DIRECTORY_ENTRY_SECURITY {
-		return nil, errors.New("the PE file must be PE32+ with a certificate table entry")
+		return nil, Offsets{}, errors.New("the PE file must be PE32+ with a certificate table entry")
 	}
 	// The PE signature and the COFF header take 24 bytes from the offset at 0x3c, and the optional header follows.
 	optional := int(binary.LittleEndian.Uint32(image[0x3c:])) + 24
-	checksum, entry := optional+64, optional+112+8*pe.IMAGE_DIRECTORY_ENTRY_SECURITY
-	end, hashed := len(image)-int(header.DataDirectory[pe.IMAGE_DIRECTORY_ENTRY_SECURITY].Size), int(header.SizeOfHeaders)
-	if entry+8 > hashed || hashed > end {
-		return nil, errors.New("the PE file's headers exceed it")
+	offsets := Offsets{Checksum: optional + 64, CertificateEntry: optional + 112 + 8*pe.IMAGE_DIRECTORY_ENTRY_SECURITY,
+		HeadersEnd: int(header.SizeOfHeaders), SignedEnd: len(image) - int(header.DataDirectory[pe.IMAGE_DIRECTORY_ENTRY_SECURITY].Size)}
+	if offsets.CertificateEntry+8 > offsets.HeadersEnd || offsets.HeadersEnd > offsets.SignedEnd {
+		return nil, Offsets{}, errors.New("the PE file's headers exceed it")
+	}
+	return parsed, offsets, nil
+}
+
+// AuthenticodeDigest returns the SHA-256 that Secure Boot signs and the firmware measures, over every byte but the checksum, the
+// certificate table, and the table's directory entry. It refuses a file with a gap between its sections.
+func AuthenticodeDigest(image []byte) ([]byte, error) {
+	parsed, offsets, err := Parse(image)
+	if err != nil {
+		return nil, err
 	}
 	digest := sha256.New()
-	digest.Write(image[:checksum])
-	digest.Write(image[checksum+4 : entry])
-	digest.Write(image[entry+8 : hashed])
+	hashed := 0
+	hashTo := func(end int) {
+		digest.Write(image[hashed:end])
+		hashed = end
+	}
+	hashTo(offsets.Checksum)
+	hashed += 4
+	hashTo(offsets.CertificateEntry)
+	hashed += 8
+	hashTo(offsets.HeadersEnd)
 	sections := slices.Clone(parsed.Sections)
 	slices.SortFunc(sections, func(a, b *pe.Section) int { return cmp.Compare(a.Offset, b.Offset) })
 	for _, section := range sections {
 		if section.Size == 0 {
 			continue
 		}
-		if int(section.Offset) != hashed || hashed+int(section.Size) > end {
+		if int(section.Offset) != hashed || hashed+int(section.Size) > offsets.SignedEnd {
 			return nil, errors.New("the PE file's sections must follow one another")
 		}
-		digest.Write(image[hashed : hashed+int(section.Size)])
-		hashed += int(section.Size)
+		hashTo(hashed + int(section.Size))
 	}
-	digest.Write(image[hashed:end])
+	hashTo(offsets.SignedEnd)
 	return digest.Sum(nil), nil
 }
 

@@ -20,4 +20,4 @@ go test ./...
 - [Downgrade Resistance](docs/downgrade-resistance.md) states how the TPM refuses `/var` to an older release.
 - [Building a Release](docs/building.md) lists the commands of a build and the first disk.
 - [On the VM](docs/vm.md) lists the commands the VM runs, their configuration, and the programs they call.
-- [Tests](docs/tests.md) covers the Go tests.
+- [Tests](docs/tests.md) covers the Go tests and the EC2 test.
