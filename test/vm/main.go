@@ -48,7 +48,7 @@ func main() {
 		build(filepath.Join(work, "bin", name), "./test/"+name)
 	}
 	build(filepath.Join(context, "build-kernel"), "./test/build-kernel")
-	run(nil, "cp", "test/linux-signing-key.asc", "test/kernel.config", context)
+	run(nil, "cp", "test/linux-signing-key.asc", "test/kernel-common.config", "test/kernel.config", context)
 	containerBuild := exec.Command("podman", "build", "-q", "-t", image, "-f", "test/Containerfile", context)
 	containerBuild.Stderr = os.Stderr
 	if err := containerBuild.Run(); err != nil {

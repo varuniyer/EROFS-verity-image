@@ -1,5 +1,6 @@
-// Command build-kernel builds the VM test's kernel in /kernel, in the build of the test's image. The kernel is
-// kernel.org's release of the version that Fedora packages, under its stable maintainer's signature.
+// Command build-kernel builds a test's kernel in /kernel from the options of /kernel-common.config and
+// /kernel.config. The kernel is kernel.org's release of the version that Fedora packages, under its stable
+// maintainer's signature.
 package main
 
 import (
@@ -47,7 +48,8 @@ func main() {
 	check(os.Remove(archive))
 	check(os.Remove(signature))
 	check(os.Chdir("/kernel"))
-	run("make", "-s", "KCONFIG_ALLCONFIG=/kernel.config", "allnoconfig")
+	check(os.WriteFile("/tmp/allconfig", append(must(os.ReadFile("/kernel-common.config")), must(os.ReadFile("/kernel.config"))...), 0o644))
+	run("make", "-s", "KCONFIG_ALLCONFIG=/tmp/allconfig", "allnoconfig")
 	run("make", "-s", "-j"+strconv.Itoa(runtime.NumCPU()), "Image", "modules")
 	run("make", "-s", "INSTALL_MOD_PATH=/usr", "modules_install")
 	// Removing the signed modules' private key leaves the kept tree the certificate alone.
