@@ -6,7 +6,7 @@ The tree holds `/etc/erofs-verity-image/image.pub` and `pcr.pub`, `/etc/erofs-ve
 
 ## Kernel
 
-The kernel's `.config` enables the EFI stub and leaves `CONFIG_EFI_ZBOOT` off, so `arch/arm64/boot/Image` is the file that the firmware starts. Every release relinks that one tree, so the tree stays after the modules are built and signed. A writer of the tree decides what later releases boot, so the tree takes the protection that the kernel file takes. Its module signing key is then spent, and the build deletes the private half:
+The kernel's `.config` enables the EFI stub and leaves `CONFIG_EFI_ZBOOT` off, so `arch/arm64/boot/Image` is the file that the firmware starts. It also enables `CONFIG_QUOTA` and `CONFIG_QFMT_V2`, without which the kernel refuses to mount `/var`, whose filesystem has the quota feature. Every release relinks that one tree, so the tree stays after the modules are built and signed. A writer of the tree decides what later releases boot, so the tree takes the protection that the kernel file takes. Its module signing key is then spent, and the build deletes the private half:
 
 ```
 make Image modules && make modules_install INSTALL_MOD_PATH=tree/usr
