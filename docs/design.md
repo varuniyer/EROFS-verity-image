@@ -20,7 +20,7 @@ A release boots from one PE file, the arm64 kernel's `Image`, which the firmware
 4. It mounts the root read-only, puts a tmpfs overlay over `/etc`, mounts the API filesystems, and executes the program that `init=` names.
 5. A failure in the init reboots the machine.
 
-The init calls the kernel's device-mapper interface itself, so the initramfs holds the one program. It creates the device after it loads the modules, because Fedora's kernel builds the NVMe driver and `dm-verity` as modules, and its `dm-mod.create=` parameter creates devices before the initramfs runs.
+The init calls the kernel's device-mapper interface itself, so the initramfs holds the one program. It creates the device after it loads the modules, because the kernel builds the NVMe driver and `dm-verity` as modules, and its `dm-mod.create=` parameter creates devices before the initramfs runs.
 
 ## Update
 
