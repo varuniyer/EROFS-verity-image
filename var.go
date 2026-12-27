@@ -200,6 +200,9 @@ func unlockVar(arguments []string) (failure error) {
 	if err != nil {
 		return err
 	}
+	if err := linkSlotDevices("/dev/erofs-verity-image", slot.diskName, partitions); err != nil {
+		return err
+	}
 	directory, err := os.MkdirTemp(runtimeDirectory, "unlock")
 	if err != nil {
 		return err

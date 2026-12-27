@@ -102,6 +102,16 @@ func main() {
 	} else {
 		printGuestLine("The second unlock succeeded.")
 	}
+	// The disk command puts the ESP first on the instance's one disk.
+	for _, mounted := range []struct{ source, target, filesystem string }{
+		{"/dev/nvme0n1p1", "/run/erofs-verity-image/esp", "vfat"},
+		{"efivarfs", "/run/erofs-verity-image/efivars", "efivarfs"},
+	} {
+		if err := os.MkdirAll(mounted.target, 0o700); err != nil {
+			printGuestLine("Making %s failed: %v", mounted.target, err)
+		}
+		mount(mounted.source, mounted.target, mounted.filesystem)
+	}
 	if err := update(); err != nil {
 		printGuestLine("The update failed: %v", err)
 	}

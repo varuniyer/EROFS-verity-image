@@ -195,8 +195,29 @@ func (i installation) install(source fetcher, key *ecdsa.PublicKey) (bool, error
 	return true, nil
 }
 
-// espDirectory is where the commands mount the ESP.
+// espDirectory is where unlock-var mounts the ESP and where the deployment's init mounts it for update.
 const espDirectory = runtimeDirectory + "/esp"
+
+// checkMounts fails unless mountPoint holds the filesystem of the partition esp and variables is efivarfs,
+// because update would otherwise write a release's boot files into a plain directory.
+func checkMounts(esp partition, mountPoint string, variables efiVariables) error {
+	var status syscall.Stat_t
+	if err := syscall.Stat(mountPoint, &status); err != nil {
+		return err
+	}
+	if deviceNumber(status.Dev) != esp.deviceNumber {
+		return fmt.Errorf("%s holds no mount of the ESP, %s", mountPoint, esp.devicePath)
+	}
+	var filesystem syscall.Statfs_t
+	if err := syscall.Statfs(string(variables), &filesystem); err != nil {
+		return err
+	}
+	// 0xde5e81e4 is EFIVARFS_MAGIC.
+	if filesystem.Type != 0xde5e81e4 {
+		return fmt.Errorf("%s holds no mount of efivarfs", variables)
+	}
+	return nil
+}
 
 func espPartition(partitions []partition, disk string) (partition, error) {
 	esp, exists, err := onDisk(partitions, disk, "esp")
@@ -269,14 +290,10 @@ func update(arguments []string) (failure error) {
 			found.espLocation = espLocation{number: uint32(listed.number), start: uint64(listed.Start), size: uint64(listed.Size), guid: listed.GUID}
 		}
 	}
-	var installed bool
-	err = withESP(esp, func() error {
-		if err := mount("efivarfs", string(found.variables), "efivarfs", noExecution, ""); err != nil {
-			return err
-		}
-		installed, err = found.install(newReleaseSocket(*socket), key)
-		return errors.Join(err, syscall.Unmount(string(found.variables), 0))
-	})
+	if err := checkMounts(esp, found.esp, found.variables); err != nil {
+		return err
+	}
+	installed, err := found.install(newReleaseSocket(*socket), key)
 	if err != nil || !installed {
 		return err
 	}

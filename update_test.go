@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -349,5 +350,42 @@ func TestReleaseSocket(t *testing.T) {
 		if _, err := source.get(read.object, read.offset, read.length); err == nil || !strings.Contains(err.Error(), read.message) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// Another device than the temporary directory's fails the ESP's check. The directory's own device passes that check,
+// and the plain directory fails the efivarfs check.
+func TestCheckMounts(t *testing.T) {
+	directory := t.TempDir()
+	var status syscall.Stat_t
+	if err := syscall.Stat(directory, &status); err != nil {
+		t.Fatal(err)
+	}
+	here := deviceNumber(status.Dev)
+	for _, checked := range []struct {
+		device, refusal string
+	}{{"259:1", "holds no mount of the ESP"}, {here, "holds no mount of efivarfs"}} {
+		err := checkMounts(partition{deviceNumber: checked.device}, directory, efiVariables(directory))
+		if err == nil || !strings.Contains(err.Error(), checked.refusal) {
+			t.Errorf("checkMounts with device %s returned %v", checked.device, err)
+		}
+	}
+}
+
+func TestLinkSlotDevices(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "links")
+	partitions := []partition{{label: "root-a", diskName: "nvme0n1", devicePath: "/dev/nvme0n1p2"},
+		{label: "root-b", diskName: "nvme0n1", devicePath: "/dev/nvme0n1p3"},
+		{label: "root-b", diskName: "nvme1n1", devicePath: "/dev/nvme1n1p3"}}
+	if err := linkSlotDevices(directory, "nvme0n1", partitions); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{"disk": "/dev/nvme0n1", "root-a": "/dev/nvme0n1p2", "root-b": "/dev/nvme0n1p3"} {
+		if linked, err := os.Readlink(filepath.Join(directory, name)); linked != target {
+			t.Errorf("%s links to %q, %v", name, linked, err)
+		}
+	}
+	if err := linkSlotDevices(t.TempDir(), "nvme1n1", partitions); err == nil {
+		t.Error("a disk without root-a was linked")
 	}
 }

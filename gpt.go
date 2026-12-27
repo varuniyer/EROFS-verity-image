@@ -11,6 +11,8 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
@@ -106,12 +108,15 @@ func readGPT(disk *os.File) (partitionTable, error) {
 	// A file's sectors hold 512 bytes, and a device reports its own.
 	size, sectorSize := status.Size(), int64(512)
 	if status.Mode()&os.ModeDevice != 0 {
-		var sectorBytes int32
-		// BLKSSZGET
-		if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, disk.Fd(), 0x1268, uintptr(unsafe.Pointer(&sectorBytes))); errno != 0 {
-			return partitionTable{}, fmt.Errorf("the kernel refused the sector size of %s: %w", disk.Name(), errno)
+		// sysfs states the sector size, so a reader under a Landlock domain, which refuses the BLKSSZGET ioctl
+		// on a device, reads the table.
+		text, err := os.ReadFile("/sys/dev/block/" + deviceNumber(status.Sys().(*syscall.Stat_t).Rdev) + "/queue/logical_block_size")
+		if err != nil {
+			return partitionTable{}, err
 		}
-		sectorSize = int64(sectorBytes)
+		if sectorSize, err = strconv.ParseInt(strings.TrimSpace(string(text)), 10, 64); err != nil {
+			return partitionTable{}, fmt.Errorf("the sector size of %s: %w", disk.Name(), err)
+		}
 		if size, err = disk.Seek(0, io.SeekEnd); err != nil {
 			return partitionTable{}, err
 		}
