@@ -42,8 +42,8 @@ var configurationDirectory = "/etc/erofs-verity-image"
 type configuration struct {
 	Bucket      string            `json:"bucket"`
 	RoleBuckets map[string]string `json:"role_buckets"`
-	Endpoint    *string           `json:"endpoint"`
-	Metadata    *string           `json:"metadata"`
+	Endpoint    *string           `json:"-"`
+	Metadata    *string           `json:"-"`
 }
 
 // bucket reads objects of the release bucket as the VM's instance role.
