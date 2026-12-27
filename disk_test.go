@@ -98,6 +98,9 @@ func TestWriteFilesystem(t *testing.T) {
 		}
 		command(t, "", "e2fsck", "-f", "-n", volume)
 		for _, line := range strings.Split(command(t, "", "dumpe2fs", "-h", volume), "\n") {
+			if strings.HasPrefix(line, "Filesystem features:") && !strings.Contains(line, " quota") {
+				t.Errorf("%s holds no quota feature: %q", name, line)
+			}
 			if strings.HasPrefix(line, "Filesystem UUID:") || strings.HasPrefix(line, "Directory Hash Seed:") {
 				identities = append(identities, line)
 			}
