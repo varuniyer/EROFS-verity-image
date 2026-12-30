@@ -4,7 +4,7 @@
 
 `go test ./...` installs releases from a bucket in memory into a directory and a file, checks every refusal of the updater and its warning about an old newest release, and reads from a stand-in for IMDS and S3, which includes a redirect, an answer longer than its range, and an untrusted TLS certificate. A further test signs the request of AWS's SigV4 example. It also covers the command line's parser and the module order. The `authenticode` package's tests compare a signed file's digest with the one that `pesign -h` states and refuse a signature of a key that the certificate lacks, and the `uefivars` package's test compares its store with one that `virt-fw-vars` wrote. Another test starts the program as PID 1 of new user and PID namespaces, where it runs its command under its own name and the init as `/init`. A further test seals a key with `swtpm` and is refused it. Another checks an added partition with `sfdisk`. A third checks the filesystem that the first boot writes, with `mke2fs`, `e2fsck`, and `dumpe2fs`. Each of these skips where its tool is absent.
 
-`go run ./check` fails on a skipped test, and runs every Go test except the `swtpm` one, which a person runs by hand with `go test -run TestSealedKey`.
+`go run ./check` fails on a skipped test, and runs every Go test except the `swtpm` one, which a person runs by hand with `go test -run TestSealedKey`. It also fails on a package from outside Go's standard library other than signed-go-build's `sigv4`.
 
 ## EC2 Test
 

@@ -6,7 +6,7 @@ EROFS-verity-image builds, boots, and updates an immutable OS image for one kind
 
 ## Quickstart
 
-You need an arm64 machine with Go and a checkout of this repository.
+You need an arm64 machine with Go and a checkout of this repository. go.mod replaces the signed-go-build module with the directory `../signed-go-build`, so each compile also takes a checkout of [signed-go-build](https://github.com/varuniyer/signed-go-build) beside this one.
 
 Run the Go tests (see [Tests](docs/tests.md)):
 

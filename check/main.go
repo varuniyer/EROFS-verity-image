@@ -44,8 +44,8 @@ func check() error {
 	if err != nil {
 		return err
 	}
-	if outside != "" {
-		return errors.New("These packages come from outside the standard library: " + outside)
+	if outside != "signed-go-build/sigv4" {
+		return errors.New("The one package from outside the standard library must be signed-go-build/sigv4: " + outside)
 	}
 	// TestSealedKey takes swtpm, which the instances that run this command lack. A cached result would repeat the skips of a run that lacked a tool, so -count=1 runs every test.
 	var printed strings.Builder
