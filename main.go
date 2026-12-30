@@ -17,8 +17,9 @@ import (
 // service's arguments name.
 func main() {
 	log.SetFlags(0)
-	// The initramfs holds this binary as /init, which the kernel starts as process 1.
-	if os.Getpid() == 1 {
+	// The initramfs holds this binary as /init, which the kernel starts as PID 1 under that name. A container's
+	// command is PID 1 of its PID namespace under another name.
+	if os.Getpid() == 1 && os.Args[0] == "/init" {
 		initialize()
 	}
 	var handler func(arguments []string) error
