@@ -15,12 +15,12 @@ A release boots from one PE file, the arm64 kernel's `Image`, which the firmware
 ## Boot
 
 1. The firmware starts a kernel under Secure Boot, the first in `BootOrder` that it can load. A new VM lacks the slot entries, so its firmware starts the default boot file.
-2. The built-in initramfs holds the `erofs-verity-image` binary as `/init` and the modules `nvme`, `dm-verity`, `erofs`, and `overlay` with their dependencies.
+2. The built-in initramfs holds the `erofs-verity-image` binary as `/init`. It also holds each of `nvme`, `dm-verity`, `erofs`, and `overlay` that the kernel builds as a module, with its dependencies, and none of them where the kernel builds all four in.
 3. The init maps each slot partition in turn under the command line's root hash, and keeps the one whose first block verifies. It maps that slot with `panic_on_corruption`.
 4. It mounts the root read-only, puts a tmpfs overlay over `/etc`, mounts the API filesystems, and executes the program that `init=` names.
 5. A failure in the init reboots the machine.
 
-The init calls the kernel's device-mapper interface itself, so the initramfs holds the one program. It creates the device after it loads the modules, because the kernel builds the NVMe driver and `dm-verity` as modules, and its `dm-mod.create=` parameter creates devices before the initramfs runs.
+The init calls the kernel's device-mapper interface itself, so the initramfs holds the one program. It first loads the modules that the initramfs holds, each after its dependencies, and then creates the device. The kernel's `dm-mod.create=` parameter creates devices before the initramfs's init runs, which is before a driver from the initramfs loads and before the probe of the slots.
 
 ## Update
 

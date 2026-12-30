@@ -25,4 +25,20 @@ func TestModuleFiles(t *testing.T) {
 	if _, err := moduleFiles(directory, []string{"overlay"}); err == nil {
 		t.Error("a missing module passed")
 	}
+	// A kernel with the initramfs's four drivers built in leaves the initramfs without a module, whether or not it
+	// builds other modules.
+	for _, others := range []string{"", "kernel/net/other.ko: kernel/net/dependency.ko\nkernel/net/dependency.ko:\n"} {
+		directory := t.TempDir()
+		for name, content := range map[string]string{
+			"modules.dep":     others,
+			"modules.builtin": "kernel/drivers/nvme/host/nvme.ko\nkernel/drivers/md/dm-verity.ko\nkernel/fs/erofs/erofs.ko\nkernel/fs/overlayfs/overlay.ko\n",
+		} {
+			if err := os.WriteFile(filepath.Join(directory, name), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if files, err := moduleFiles(directory, []string{"nvme", "dm-verity", "erofs", "overlay"}); err != nil || len(files) != 0 {
+			t.Errorf("built-in drivers beside the modules %q: %v, %v", others, files, err)
+		}
+	}
 }

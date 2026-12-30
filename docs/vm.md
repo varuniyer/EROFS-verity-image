@@ -20,7 +20,7 @@ The key `role_buckets`, such as `{"example-test-vm": "example-test-releases"}`, 
 
 ## What the VM Needs
 
-- The kernel takes `dm_mod`, `dm_crypt`, `vfat`, `nls_cp437`, `nls_ascii`, `efivarfs`, and `ext4` from the deployment's own module loading, and `nvme`, `dm-verity`, `erofs`, and `overlay` from the initramfs.
+- The kernel has `nvme`, `dm-verity`, `erofs`, and `overlay` built in, or the initramfs holds them as modules and its init loads them. It has `dm_mod`, `dm_crypt`, `ext4`, `vfat`, `efivarfs`, and the code page and character set of its FAT defaults, such as `nls_cp437` and `nls_ascii`, built in, or the deployment loads them as modules before `unlock-var`.
 - The commands do their own work through `/dev/tpmrm0` and the kernel's device-mapper, partition, and ext4 interfaces.
 - The tree's `/usr/share/erofs-verity-image/var.ext4.gz` holds the empty filesystem that the first boot copies to `/var` (see [Building a Release](building.md)).
 - The tree's `/etc/erofs-verity-image/pcr.pub` holds the PCR key's public half, and `unlock-var` reads the release's signed PCR policy from the ESP.
