@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -172,6 +173,9 @@ func TestInstall(t *testing.T) {
 		{name: "changed manifest", release: 6, alter: func(m memory) {
 			m[latestObject] = bytes.Replace(m[latestObject], []byte(`"release":6`), []byte(`"release":9`), 1)
 		}, failure: "fails to verify", order: []uint16{0xA001, 3}, slots: []string{"root-b"}, policies: []uint64{5}},
+		{name: "changed build time", release: 6, alter: func(m memory) {
+			m[latestObject] = bytes.Replace(m[latestObject], []byte(`"build_time":"2`), []byte(`"build_time":"3`), 1)
+		}, failure: "fails to verify", order: []uint16{0xA001, 3}, slots: []string{"root-b"}, policies: []uint64{5}},
 		{name: "changed second chunk", other: 4, release: 6, alter: func(m memory) {
 			m[objectName(6, "image")] = append(bytes.Clone(image[:len(image)-1]), 'X')
 		}, failure: "a chunk 1 whose hash differs", order: []uint16{0xA001, 3}, slots: []string{"root-b"}, written: chunkSize, policies: []uint64{5}},
@@ -186,7 +190,7 @@ func TestInstall(t *testing.T) {
 				test.alter(bucket)
 			}
 			vm := newInstallation(t, test.other)
-			installed, err := vm.install(bucket, &key.PublicKey)
+			installed, err := vm.install(bucket, &key.PublicKey, time.Now())
 			if test.failure == "" && err != nil || test.failure != "" && (err == nil || !strings.Contains(err.Error(), test.failure)) {
 				t.Fatalf("error %v, want %q", err, test.failure)
 			}
@@ -234,6 +238,79 @@ func TestInstall(t *testing.T) {
 			copy(want, image[:test.written])
 			if !bytes.Equal(slot, want) {
 				t.Errorf("the slot holds other bytes than the first %d of the image over its old content", test.written)
+			}
+		})
+	}
+}
+
+// TestBuildTime checks that the manifest command writes the clock's time, and that a signed manifest without a
+// build time is refused.
+func TestBuildTime(t *testing.T) {
+	key := newKey(t)
+	bucket := memory{}
+	before := time.Now().Truncate(time.Second)
+	release(t, bucket, key, 6, []byte("image"), []byte("kernel"))
+	after := time.Now()
+	written, err := verifyLatest(&key.PublicKey, bucket[latestObject])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if written.BuildTime.Before(before) || written.BuildTime.After(after) {
+		t.Errorf("the manifest's build time %s lies outside %s to %s", written.BuildTime, before, after)
+	}
+	_, signed, _ := bytes.Cut(bucket[latestObject], []byte("\n"))
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(signed, &members); err != nil {
+		t.Fatal(err)
+	}
+	delete(members, "build_time")
+	without, err := json.Marshal(members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(without)
+	signature, err := ecdsa.SignASN1(rand.Reader, key, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	object := append([]byte(base64.StdEncoding.EncodeToString(signature)+"\n"), without...)
+	if _, err := verifyLatest(&key.PublicKey, object); err == nil || !strings.Contains(err.Error(), "lacks its build time") {
+		t.Errorf("a manifest without a build time: %v", err)
+	}
+}
+
+// TestLatestAge checks the warning on each side of 3 days, for the running release and for one that update installs.
+func TestLatestAge(t *testing.T) {
+	key := newKey(t)
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	for _, test := range []struct {
+		name      string
+		release   uint64
+		age       time.Duration
+		installed bool
+		warned    bool
+	}{
+		{"the running release at 3 days", 5, 72 * time.Hour, false, false},
+		{"the running release past 3 days", 5, 72*time.Hour + time.Second, false, true},
+		{"a newer release at 3 days", 6, 72 * time.Hour, true, false},
+		{"a newer release past 3 days", 6, 72*time.Hour + time.Second, true, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			bucket := memory{}
+			release(t, bucket, key, test.release, []byte("image"), []byte("kernel"))
+			newest, err := verifyLatest(&key.PublicKey, bucket[latestObject])
+			if err != nil {
+				t.Fatal(err)
+			}
+			logged.Reset()
+			installed, err := newInstallation(t, 0).install(bucket, &key.PublicKey, newest.BuildTime.Add(test.age))
+			if err != nil || installed != test.installed {
+				t.Errorf("installed %v, %v", installed, err)
+			}
+			if warned := strings.Contains(logged.String(), "warning: release"); warned != test.warned {
+				t.Errorf("warned %v in the log %q", warned, logged.String())
 			}
 		})
 	}

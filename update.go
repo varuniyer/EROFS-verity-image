@@ -89,11 +89,16 @@ type installation struct {
 }
 
 // install writes a release newer than the running one to the unused slot and the ESP, and reports whether it
-// did. A release that the VM installed before and failed to run is installed again.
-func (i installation) install(source fetcher, key *ecdsa.PublicKey) (bool, error) {
+// did. A release that the VM installed before and failed to run is installed again. now is the VM's clock.
+func (i installation) install(source fetcher, key *ecdsa.PublicKey, now time.Time) (bool, error) {
 	newest, err := fetchLatest(source, key)
 	if err != nil {
 		return false, err
+	}
+	if age := now.Sub(newest.BuildTime); age > 3*24*time.Hour {
+		// The line gives the build time in UTC, as the manifest holds it, so a reader compares the two as written.
+		log.Printf("warning: release %d, the newest that the bucket offers, was built at %s, %.1f days before the VM's clock",
+			newest.Release, newest.BuildTime.UTC().Format(time.RFC3339), age.Hours()/24)
 	}
 	if newest.Release < i.running {
 		log.Printf("the bucket offers release %d, older than the running %d, which is refused", newest.Release, i.running)
@@ -293,7 +298,7 @@ func update(arguments []string) (failure error) {
 	if err := checkMounts(esp, found.esp, found.variables); err != nil {
 		return err
 	}
-	installed, err := found.install(newReleaseSocket(*socket), key)
+	installed, err := found.install(newReleaseSocket(*socket), key, time.Now())
 	if err != nil || !installed {
 		return err
 	}

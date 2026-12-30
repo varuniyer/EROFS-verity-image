@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 )
 
 const (
@@ -27,9 +28,10 @@ type releaseFile struct {
 	Chunks []string `json:"chunk_sha256"`
 }
 
-// manifest describes a release.
+// manifest describes a release. BuildTime is the build machine's clock when the manifest command wrote it.
 type manifest struct {
 	Release         uint64      `json:"release"`
+	BuildTime       time.Time   `json:"build_time"`
 	Image           releaseFile `json:"image"`
 	Kernel          releaseFile `json:"kernel"`
 	SignedPCRPolicy releaseFile `json:"signed_pcr_policy"`
@@ -81,7 +83,7 @@ func writeManifest(arguments []string) error {
 	if err := requireRelease(*release); err != nil {
 		return err
 	}
-	releaseManifest := manifest{Release: *release}
+	releaseManifest := manifest{Release: *release, BuildTime: time.Now().UTC().Truncate(time.Second)}
 	var err error
 	if releaseManifest.Image, err = describe(*image); err != nil {
 		return err
@@ -147,6 +149,9 @@ func verifyLatest(key *ecdsa.PublicKey, object []byte) (manifest, error) {
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&verified); err != nil {
 		return verified, err
+	}
+	if verified.BuildTime.IsZero() {
+		return verified, errors.New("the manifest lacks its build time")
 	}
 	for _, file := range []releaseFile{verified.Image, verified.Kernel, verified.SignedPCRPolicy} {
 		if file.Size <= 0 || int64(len(file.Chunks)) != (file.Size+chunkSize-1)/chunkSize {
