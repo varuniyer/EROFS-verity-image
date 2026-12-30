@@ -108,14 +108,13 @@ func mapCrypt(name, deviceNumber string, sectors uint64, key []byte) error {
 	const threadKeyring = ^uintptr(0) // KEY_SPEC_THREAD_KEYRING, which is -1
 	// add_key takes each string with its terminating NUL.
 	logon, described := []byte("logon\x00"), []byte(description+"\x00")
-	// add_key is 217 on arm64, the VM's one architecture.
-	serial, _, errno := syscall.Syscall6(217, uintptr(unsafe.Pointer(&logon[0])), uintptr(unsafe.Pointer(&described[0])),
+	serial, _, errno := syscall.Syscall6(syscall.SYS_ADD_KEY, uintptr(unsafe.Pointer(&logon[0])), uintptr(unsafe.Pointer(&described[0])),
 		uintptr(unsafe.Pointer(&key[0])), uintptr(len(key)), threadKeyring, 0)
 	if errno != 0 {
 		return fmt.Errorf("the kernel refused the volume key: %w", errno)
 	}
-	// keyctl is 219, and 9 is KEYCTL_UNLINK. The mapping keeps its own copy of the key.
-	defer syscall.Syscall(219, 9, serial, threadKeyring)
+	// 9 is KEYCTL_UNLINK. The mapping keeps its own copy of the key.
+	defer syscall.Syscall(syscall.SYS_KEYCTL, 9, serial, threadKeyring)
 	table := fmt.Sprintf("%s :%d:logon:%s 0 %s 0 1 sector_size:%d", volumeCipher, len(key), description, deviceNumber, volumeSectorSize)
 	return mapDevice(name, &dmTarget{"crypt", table, sectors &^ (volumeSectorSize/512 - 1)}, 0)
 }

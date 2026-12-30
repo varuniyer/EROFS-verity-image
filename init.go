@@ -61,14 +61,13 @@ func switchRoot() error {
 		if err != nil {
 			return err
 		}
-		// The flag 4, MODULE_INIT_COMPRESSED_FILE, has the kernel decompress the module. 273 is finit_module
-		// on arm64, the VM's one architecture.
+		// The flag 4, MODULE_INIT_COMPRESSED_FILE, has the kernel decompress the module.
 		flags := 0
 		if !strings.HasSuffix(name, ".ko") {
 			flags = 4
 		}
 		options := []byte{0}
-		_, _, errno := syscall.Syscall(273, module.Fd(), uintptr(unsafe.Pointer(&options[0])), uintptr(flags))
+		_, _, errno := syscall.Syscall(syscall.SYS_FINIT_MODULE, module.Fd(), uintptr(unsafe.Pointer(&options[0])), uintptr(flags))
 		module.Close()
 		if errno != 0 && errno != syscall.EEXIST {
 			return fmt.Errorf("the init failed to load %s: %w", name, errno)

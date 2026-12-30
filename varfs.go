@@ -117,10 +117,9 @@ func growFilesystem(devicePath, directory string) (failure error) {
 		return err
 	}
 	defer device.Close()
-	var bytes uint64
-	// BLKGETSIZE64
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, device.Fd(), 0x80081272, uintptr(unsafe.Pointer(&bytes))); errno != 0 {
-		return fmt.Errorf("the kernel refused the size of %s: %w", devicePath, errno)
+	bytes, err := device.Seek(0, io.SeekEnd)
+	if err != nil {
+		return err
 	}
 	if err := mount(devicePath, directory, "ext4", noExecution, ""); err != nil {
 		return err
@@ -130,7 +129,7 @@ func growFilesystem(devicePath, directory string) (failure error) {
 	if err := syscall.Statfs(directory, &mounted); err != nil {
 		return err
 	}
-	blocks := bytes / uint64(mounted.Bsize)
+	blocks := uint64(bytes) / uint64(mounted.Bsize)
 	root, err := os.Open(directory)
 	if err != nil {
 		return err
