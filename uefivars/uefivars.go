@@ -1,4 +1,5 @@
-package main
+// Package uefivars encodes the UEFI variable store that EC2's register-image takes as uefi-data.
+package uefivars
 
 import (
 	"bytes"
@@ -19,7 +20,7 @@ const (
 	imageSecurityDatabase = "d719b2cb-3d3a-4596-a3bc-dad00e67656f"
 )
 
-// guid returns the bytes of a GUID that this file states.
+// guid returns the bytes of a GUID that this file or Encode's caller states, and panics on other text.
 func guid(text string) []byte {
 	stored, err := efi.StoredGUID(text)
 	if err != nil {
@@ -41,9 +42,9 @@ func appendBytes(store, value []byte) []byte {
 	return append(binary.LittleEndian.AppendUint64(store, uint64(len(value))), value...)
 }
 
-// encodeVariables returns the base64 uefi-data that enrolls the DER certificate as the platform key, the key exchange key,
+// Encode returns the base64 uefi-data that enrolls the DER certificate as the platform key, the key exchange key,
 // and the signature database, each owned by owner, with Secure Boot on.
-func encodeVariables(certificate []byte, owner string, now time.Time) string {
+func Encode(certificate []byte, owner string, now time.Time) string {
 	certificateList := signatureList("a5c059a1-94e4-4aa7-87b5-ab155c2bf072", owner, certificate) // EFI_CERT_X509_GUID
 	// The forbidden signature database holds one placeholder, the SHA-256 of zero bytes.
 	// The variables stand in the order of their names' bytes.

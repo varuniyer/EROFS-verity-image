@@ -24,7 +24,7 @@ erofs-verity-image kernel-config -cmdline cmdline -verity verity.json -release "
 (cd linux && cp base.config .config && scripts/kconfig/merge_config.sh -m .config ../kernel.config && make olddefconfig && make Image)
 ```
 
-`cmdline` holds the deployment's own kernel arguments, `init=` among them. The build signs `linux/arch/arm64/boot/Image` for Secure Boot, which gives `kernel`. The PCR key then signs the policy of the signed file:
+`cmdline` holds the deployment's own kernel arguments, `init=` among them. The build signs `linux/arch/arm64/boot/Image` for Secure Boot, which gives `kernel`. A Go build can attach that signature with `Sign` of this module's [`authenticode`](../authenticode/authenticode.go) package, which takes the certificate and a function that returns the key's RSA signature. The PCR key then signs the policy of the signed file:
 
 ```
 erofs-verity-image pcr-policy -kernel kernel -pcr-policy policy.json -approved-policy approved
@@ -53,5 +53,7 @@ The root tree holds `/usr/share/erofs-verity-image/var.ext4.gz`, the empty files
 ```
 erofs-verity-image var-template -output var.ext4.gz
 ```
+
+On EC2, the AMI of the first disk takes the Secure Boot certificate in its UEFI variable store. `Encode` of this module's [`uefivars`](../uefivars/uefivars.go) package returns that store as the `--uefi-data` of `register-image`.
 
 `-esp-mebibytes` and `-slot-mebibytes` size the ESP and each slot, 1024 and 4096 by default. A later image must fit the slot that the first disk made. The build runs `make` with the kernel's toolchain, `mke2fs`, `mkfs.erofs`, `sfdisk`, `mkfs.fat`, `mmd`, and `mcopy`.

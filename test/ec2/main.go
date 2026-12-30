@@ -26,6 +26,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/varuniyer/EROFS-verity-image/authenticode"
+	"github.com/varuniyer/EROFS-verity-image/uefivars"
 )
 
 func check(err error) {
@@ -165,7 +168,7 @@ func main() {
 		runIn(linux, "scripts/kconfig/merge_config.sh", "-m", ".config", releasePath("release.config"))
 		runIn(linux, "make", "-s", "olddefconfig")
 		runIn(linux, "make", "-s", "-j"+strconv.Itoa(runtime.NumCPU()), "Image")
-		write(releasePath("kernel"), must(signImage(must(os.ReadFile(filepath.Join(linux, "arch/arm64/boot/Image"))), certificate, func(signed []byte) ([]byte, error) {
+		write(releasePath("kernel"), must(authenticode.Sign(must(os.ReadFile(filepath.Join(linux, "arch/arm64/boot/Image"))), certificate, func(signed []byte) ([]byte, error) {
 			digest := sha256.Sum256(signed)
 			return rsa.SignPKCS1v15(nil, secureBootKey, crypto.SHA256, digest[:])
 		})))
@@ -196,7 +199,7 @@ func main() {
 	ami := ec2("register-image", "--name", "erofs-verity-image-test-"+snapshot, "--architecture", "arm64", "--virtualization-type", "hvm",
 		"--boot-mode", "uefi", "--tpm-support", "v2.0", "--ena-support", "--imds-support", "v2.0", "--root-device-name", "/dev/xvda",
 		"--block-device-mappings", `[{"DeviceName":"/dev/xvda","Ebs":{"SnapshotId":"`+snapshot+`","VolumeType":"gp3","DeleteOnTermination":true}}]`,
-		"--uefi-data", encodeVariables(certificate, "6e0c3a2a-58c5-4b0b-9d2f-7b7a3c1f4e11", time.Now()), "--query", "ImageId")
+		"--uefi-data", uefivars.Encode(certificate, "6e0c3a2a-58c5-4b0b-9d2f-7b7a3c1f4e11", time.Now()), "--query", "ImageId")
 	defer ec2("deregister-image", "--image-id", ami)
 	ec2("wait", "image-available", "--image-ids", ami)
 	instance := ec2("run-instances", "--image-id", ami, "--instance-type", "m9g.medium", "--security-group-ids", *securityGroup,

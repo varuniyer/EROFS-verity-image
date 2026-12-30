@@ -1,4 +1,5 @@
-package main
+// Package authenticode attaches a Secure Boot signature to a PE32+ file, with the RSA signature made elsewhere.
+package authenticode
 
 import (
 	"crypto"
@@ -76,9 +77,9 @@ func explicitZero(value []byte) asn1.RawValue {
 	return asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: true, Bytes: value}
 }
 
-// signImage returns the unsigned kernel with one signature of the certificate's RSA key attached. signAttributes returns the PKCS #1 v1.5
-// SHA-256 signature over the bytes it takes, which signImage checks under the certificate.
-func signImage(unsignedKernel, certificate []byte, signAttributes func([]byte) ([]byte, error)) ([]byte, error) {
+// Sign returns the unsigned image with one signature of the certificate's RSA key attached. sign returns the PKCS #1 v1.5
+// SHA-256 signature over the bytes it takes, which Sign checks under the certificate.
+func Sign(image, certificate []byte, sign func([]byte) ([]byte, error)) ([]byte, error) {
 	parsedCertificate, err := x509.ParseCertificate(certificate)
 	if err != nil {
 		return nil, err
@@ -87,15 +88,15 @@ func signImage(unsignedKernel, certificate []byte, signAttributes func([]byte) (
 	if !ok {
 		return nil, errors.New("the certificate must hold an RSA key")
 	}
-	_, offsets, err := efi.Parse(unsignedKernel)
+	_, offsets, err := efi.Parse(image)
 	if err != nil {
 		return nil, err
 	}
-	if offsets.SignedEnd != len(unsignedKernel) {
+	if offsets.SignedEnd != len(image) {
 		return nil, errors.New("the PE file already has a certificate table")
 	}
 	// The certificate table starts at a multiple of 8, and the digest covers the padding before it.
-	padded := append(slices.Clone(unsignedKernel), make([]byte, -len(unsignedKernel)&7)...)
+	padded := append(slices.Clone(image), make([]byte, -len(image)&7)...)
 	digest, err := efi.AuthenticodeDigest(padded)
 	if err != nil {
 		return nil, err
@@ -129,7 +130,7 @@ func signImage(unsignedKernel, certificate []byte, signAttributes func([]byte) (
 	if err != nil {
 		return nil, err
 	}
-	signature, err := signAttributes(attributes)
+	signature, err := sign(attributes)
 	if err != nil {
 		return nil, err
 	}
